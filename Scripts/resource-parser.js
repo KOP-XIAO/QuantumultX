@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-11-30 17:56⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-01 07:20⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -168,7 +168,7 @@ $parser.hashSchema = function () {
   function _notificationItems(node) {
     return [
       { type: "select", key: "ntf", label: "解析通知",
-        description: "用 ntf 设置解析通知，默认提示失败、跳过和需要处理的结果。",
+        description: "用 ntf 设置解析通知。默认提示解析异常。仅关键提醒时，正常筛空静默。",
         options: [
           { label: "异常提醒（默认）", value: "" },
           { label: "仅关键提醒", value: "0" },
@@ -833,7 +833,7 @@ const clashProviderEntries = new Map()
 if (nodeTarget && !useLinkParameters && (resourceParams.get("sfilter") || resourceParams.get("srename"))) {
   nodeIssues.push("脚本参数需在资源链接或路径的 #参数 中设置。")
 }
-const nodeCounts = {filtered: 0, duplicates: 0, renamed: 0, unnamed: 0}
+const nodeCounts = {filtered: 0, duplicates: 0, renamed: 0, unnamed: 0, emptyList: false}
 const noticeSeparator = " | "
 const unsupportedProtocolMessage = "Quantumult X 版本暂未支持此协议"
 var nodeFlow = ""
@@ -1119,7 +1119,10 @@ function ResourceParse() {
       NotifyNodeResult(1, "", "", content0.trim())
       return content0
     }
-    if (typeQ == "rewrite" && content0.split("\n").every(IsRuleMetadata)) return ""
+    if (typeQ == "rewrite" && content0.split("\n").every(IsRuleMetadata)) {
+      NotifyRuleResult("重写", [], ruleReport, true)
+      return ""
+    }
     return FailInput(nodeTarget ? "无法识别节点内容" : "无法识别资源内容",
       "请核对资源地址、返回格式和解析参数。")
   }
@@ -1194,17 +1197,18 @@ function ResourceParse() {
   // 说明先随规则完成转换和筛选，输出到不支持说明的客户端时才降级。
   var rows = total.split("\n").map(RuleNoteOutput)
   var empty = !rows.some(row => row.trim())
+  var emptyList = empty && content0.split("\n").every(IsRuleMetadata)
   if (empty && ruleReport.ignoredRegex && !ruleReport.failures.length && !ruleReport.hostnameFailures.length &&
       !ruleReport.filtered && !ruleReport.hostnameFiltered) {
     return ruleReport.rewriteRequired ? FailResource("拒绝正则请通过重写资源导入。") : ""
   }
-  NotifyRuleResult(flag == 2 ? "重写" : "分流", rows, ruleReport)
+  NotifyRuleResult(flag == 2 ? "重写" : "分流", rows, ruleReport, emptyList)
   if (empty && !ruleReport.filtered && !ruleReport.hostnameFiltered) {
     if (ruleReport.failures.length) {
       return FailResource("未能导入规则，共跳过 " + ruleReport.failures.length + " 条。请查看解析通知。")
     }
     if (ruleReport.hostnameFailures.length) return FailResource("未能导入主机名。请查看解析通知。")
-    if (!content0.split("\n").every(IsRuleMetadata)) return FailResource("资源中没有可导入的规则。")
+    if (!emptyList) return FailResource("资源中没有可导入的规则。")
   }
   return rows.join("\n")
 }
@@ -1222,8 +1226,8 @@ function NotifyResource(title, details, counts = "", action, listing = "") {
   else $notify(title, subtitle, body)
 }
 
-function ShouldNotifyResult(hasOutput, skipped, critical, showDetails) {
-  return !hasOutput || critical || showDetails || Pntf0 == 1 || (Pntf0 != 0 && skipped > 0)
+function ShouldNotifyResult(hasResult, skipped, critical, showDetails) {
+  return !hasResult || critical || showDetails || Pntf0 == 1 || (Pntf0 != 0 && skipped > 0)
 }
 
 function NoticeOmittedLine(label) {
@@ -1266,12 +1270,16 @@ function NotifyNodeResult(kept, title = "", nextStep = "", nodeContent = "") {
   var critical = reasons.some(item => item.critical) || nodeIssues.length > 0 || providerCount > 0
   var showSummary = Pntf0 == 1
   var showNodes = Pcnt && nodeContent != ""
-  if (!ShouldNotifyResult(kept, PNS, critical || !!title, showNodes || !!nodeFlow)) return
+  var filteredOut = !kept && nodeCounts.filtered > 0
+  var emptyList = nodeCounts.emptyList && !PNS && !critical && !title
+  var hasResult = kept > 0 || emptyList || (filteredOut && Pntf0 == 0)
+  if (!ShouldNotifyResult(hasResult, PNS, critical || !!title, showNodes || !!nodeFlow || (Pcnt && filteredOut))) return
 
   var skipInTitle = !title && kept > 0 && PNS > 0
   if (!title) {
-    if (!kept && providerCount && !PNS && !nodeCounts.filtered) title = "ℹ️ 检测到 Clash 子订阅"
-    else if (!kept) title = nodeCounts.filtered ? "⚠️ 筛选后无节点" : "❌ 未导入节点"
+    if (emptyList) title = "ℹ️ 节点列表为空"
+    else if (!kept && providerCount && !PNS && !filteredOut) title = "ℹ️ 检测到 Clash 子订阅"
+    else if (!kept) title = filteredOut ? "⚠️ 筛选后无节点" : "❌ 未导入节点"
     else if (PNS) title = "⚠️ " + PNS + " 条节点未导入"
     else if (critical) title = "⚠️ 节点处理需检查"
     else if (showNodes) title = "ℹ️ 节点解析明细"
@@ -1285,8 +1293,8 @@ function NotifyNodeResult(kept, title = "", nextStep = "", nodeContent = "") {
 
   var details = []
   if (nextStep) details.push(nextStep)
-  else if (!kept && nodeCounts.filtered) details.push("请检查节点筛选参数。")
-  else if (!kept && !PNS && !providerCount && !nodeIssues.length) details.push("请检查订阅是否包含可转换的节点。")
+  else if (filteredOut) details.push("请检查节点筛选参数。")
+  else if (!kept && !emptyList && !PNS && !providerCount && !nodeIssues.length) details.push("请检查订阅是否包含可转换的节点。")
 
   if (providerCount) details.push(["发现 " + providerCount + " 个 Clash HTTP 子订阅。",
     action ? "点按通知，在节点资源中确认添加。" : "请从源配置复制子订阅地址，添加为节点资源。"].join(""))
@@ -2683,6 +2691,10 @@ function Rule_Policy(content, report, raw = content, exactDomain = false) {
 
   var kind = fields[0]
   var match = UnquoteRuleField(fields[1])
+  if (/^process-name$/i.test(kind) && match) {
+    report.failures.push({rule: raw, reason: "PROCESS-NAME 暂无可靠的 Quantumult X 转换", compatibility: true})
+    return ""
+  }
   var urlRegex = /^url-regex$/i.test(kind)
   var domainRegex = /^domain-regex$/i.test(kind)
   if (kind.toLowerCase() == "final") {
@@ -3012,6 +3024,7 @@ function SIP2QuanX(content, sources = []) {
   var input = JSON.parse(content)
   var servers = Array.isArray(input) ? input : input && input.version === 1 && input.servers
   if (!Array.isArray(servers)) NodeInvalid("无法读取 SIP008 的 servers 列表")
+  nodeCounts.emptyList = servers.length == 0
   if (!Array.isArray(input) && Number.isSafeInteger(input.bytes_used) && input.bytes_used >= 0) {
     if (Finfo.bytes_used === undefined) {
       Finfo = {bytes_used: input.bytes_used}
@@ -3521,7 +3534,8 @@ function NodeSkip(protocol, reason, critical = false, source = {format: "QuanX �
   item.count++
   item.critical ||= critical
   if (item.samples.length < noticeExampleLimit && source.raw) {
-    item.samples.push(source.raw + (source.fields ? "\n（节点字段）" : ""))
+    var sample = source.raw + (source.fields ? "\n（节点字段）" : "")
+    if (!item.samples.includes(sample)) item.samples.push(sample)
   }
   PNS++
   return ""
@@ -4331,7 +4345,7 @@ function RuleNoticeLabel(row) {
   return "规则条目"
 }
 
-function NotifyRuleResult(kind, rows, report) {
+function NotifyRuleResult(kind, rows, report, emptyList) {
   var hostnameCount = 0
   var kept = 0
   var preview = []
@@ -4350,30 +4364,39 @@ function NotifyRuleResult(kind, rows, report) {
     }
   }
 
-  var skipped = report.failures.length
-  var changed = report.warnings.length
   var hasOutput = kept > 0 || hostnameCount > 0
+  var filteredOut = !hasOutput && (report.filtered > 0 || report.hostnameFiltered > 0)
+  var hasResult = hasOutput || emptyList || (filteredOut && Pntf0 == 0)
   var showPreview = preview.length > 0
+  var failures = report.failures
+  var compatibility = []
+  if (hasOutput || filteredOut) {
+    failures = report.failures.filter(item => !item.compatibility)
+    if (Pntf0 == 1 || Pcnt) compatibility = report.failures.filter(item => item.compatibility)
+  }
+  var skipped = failures.length
+  var changed = report.warnings.length
   var hostnameFailures = report.hostnameFailures
   var hostnameIssues = hostnameFailures.length
-  var critical = changed > 0 || hostnameIssues > 0 || report.hostnameEmpty || report.failures.some(item => item.critical)
-  if (!ShouldNotifyResult(hasOutput, skipped, critical, showPreview)) return
+  var hostnameFilteredOut = report.hostnameEmpty && (Pntf0 != 0 || Pcnt)
+  var critical = changed > 0 || hostnameIssues > 0 || hostnameFilteredOut || failures.some(item => item.critical)
+  if (!ShouldNotifyResult(hasResult, skipped, critical, showPreview || (Pcnt && filteredOut))) return
 
   var skipInTitle = hasOutput && skipped > 0
   var counts = ["保留 " + kept + " 条"]
   if (report.filtered) counts.push("筛除 " + report.filtered + " 条")
   if (skipped && !skipInTitle) counts.push("跳过 " + skipped + " 条")
+  if (compatibility.length) counts.push("兼容跳过 " + compatibility.length + " 条")
   if (changed) counts.push("行为变化 " + changed + " 条")
   if (report.duplicates) counts.push("去重 " + report.duplicates + " 条")
   if (hostnameCount || report.hostnameFiltered || hostnameIssues) counts.push("主机名 " + hostnameCount + " 个")
   if (report.hostnameFiltered) counts.push("主机名筛除 " + report.hostnameFiltered + " 个")
   if (hostnameIssues) counts.push("主机名问题 " + hostnameIssues + " 项")
 
-  var filteredOut = !hasOutput && (report.filtered || report.hostnameFiltered)
-  var guidance = report.hostnameEmpty ? "主机名筛选后无匹配项，请检查 inhn/outhn 或正则。" :
-    filteredOut ? "请检查筛选参数。" : !hasOutput && !skipped && !hostnameIssues ? "未识别到可导入的规则。" : ""
-  var details = NoticeFailureDetails(RuleFailureGroups(report.failures.concat(hostnameFailures, report.warnings)),
-    changed + skipped + hostnameIssues, noticeDetailLimit - Number(!!guidance))
+  var guidance = hostnameFilteredOut ? "主机名筛选后无匹配项，请检查 inhn/outhn 或正则。" :
+    filteredOut ? "请检查筛选参数。" : !hasResult && !skipped && !hostnameIssues ? "未识别到可导入的规则。" : ""
+  var details = NoticeFailureDetails(RuleFailureGroups(failures.concat(hostnameFailures, report.warnings, compatibility)),
+    changed + skipped + hostnameIssues + compatibility.length, noticeDetailLimit - Number(!!guidance))
   if (guidance) details.push(guidance)
   if (Pntf0 != 0 && (Pdbg || typeU == "X")) {
     var format = type0 == "sgmodule" ? "Surge 模块" : type0 == "rewrite" ? "重写" : "分流"
@@ -4383,11 +4406,13 @@ function NotifyRuleResult(kind, rows, report) {
   if (preview.length && nonEmptyRows > preview.length) listing += "\n另 " + (nonEmptyRows - preview.length) + " 条未展开"
   var title
   if (filteredOut) title = "⚠️ 筛选后无" + kind + "规则"
+  else if (emptyList) title = "ℹ️ " + kind + "列表为空"
   else if (!hasOutput) title = hostnameIssues && !skipped ? "❌ 未导入主机名" : "❌ 未导入" + kind + "规则"
   else if (skipInTitle) title = "⚠️ " + skipped + " 条" + kind + "规则未导入"
   else if (hostnameIssues && !changed) title = hostnameCount ? "⚠️ 重写主机名需检查" : "⚠️ 重写主机名未导入"
   else if (critical) title = "⚠️ " + kind + "处理需检查"
   else if (listing) title = "ℹ️ " + kind + "解析明细"
+  else if (compatibility.length) title = "ℹ️ " + kind + "解析汇总"
   else title = "✅ " + kind + "解析完成"
   NotifyResource(title, details, counts.join(noticeSeparator), undefined, listing)
 }
@@ -4402,7 +4427,7 @@ function RuleFailureGroups(failures) {
     }
     group.count++
     group.critical ||= !!item.critical
-    if (group.samples.length < noticeExampleLimit) group.samples.push(item.rule)
+    if (group.samples.length < noticeExampleLimit && !group.samples.includes(item.rule)) group.samples.push(item.rule)
   }
   return Array.from(groups.values())
 }
@@ -5345,6 +5370,7 @@ function Clash2QX(cnt, sourceText = cnt, sources = []) {
   }
   var directCount = bb.length
   if (providers) bb = bb.concat(ClashProviderNodes(providers))
+  nodeCounts.emptyList = bb.length == 0
   records ||= ClashSourceRecords(sourceText, sourceText != cnt)
   var nodelist=[]
   for (var i = 0; i < bb.length; i++) {
