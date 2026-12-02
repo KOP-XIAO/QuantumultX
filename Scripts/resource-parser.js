@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-01 07:20⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-02 13:47⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -182,6 +182,12 @@ $parser.hashSchema = function () {
   }
 
   function _userAgentItems() {
+    var build = typeof $environment !== "undefined" && $environment ?
+      Number(String($environment.version || "").split("build")[1]) : NaN;
+    var link = resource.link;
+    if ((build > 0 && build < 921) ||
+        (typeof link === "string" && link && !/^https?:\/\//i.test(link))) return [];
+
     var presets = [
       { label: "Surge iOS", agent: "Surge iOS/3618" },
       { label: "Stash", agent: "Stash" },
@@ -228,7 +234,8 @@ $parser.hashSchema = function () {
 
   var formatHelp = "用 type 手动指定来源格式，默认自动识别。";
   var replaceHelp = "填写 正则@替换文本。多项用 + 连接。正则中的 @ 写作 %40，替换文本中的 + 写作 %2B。";
-  var resourceType = typeof $resource === "undefined" || !$resource ? "" : String($resource.type || "").toLowerCase();
+  var resource = typeof $resource === "undefined" || !$resource ? {} : $resource;
+  var resourceType = String(resource.type || "").toLowerCase();
   if (resourceType === "server" || resourceType === "uri") {
     return {
       version: 1,
@@ -294,7 +301,7 @@ $parser.hashSchema = function () {
               description: "用 info 显示有效流量数据，可并入解析通知。",
               onValue: "1", offValue: "" },
             { type: "text", key: "flow", label: "手填流量",
-              description: "flow 按 到期日:总量:已用量 填写，后两项单位为 GB。",
+              description: "flow 可只填到期日，或填写 到期日:总量:已用量。用 info 查看摘要，流量单位为 GB。",
               placeholder: "2027-06-30:1000:54" }
           ]) },
         { type: "group", title: "⚙️ 高级设置",
@@ -419,7 +426,7 @@ $parser.hashToUI = function (hash) {
     var k = eq < 1 ? "" : p.substring(0, eq).trim();
     if (k === "tls-verification" && allItems.cert) k = "cert";
     var raw = p.substring(eq + 1);
-    if (k === "user-agent") {
+    if (k === "user-agent" && allItems.UA) {
       if (customUserAgent === undefined) customUserAgent = raw;
       return;
     }
@@ -838,26 +845,27 @@ const noticeSeparator = " | "
 const unsupportedProtocolMessage = "Quantumult X 版本暂未支持此协议"
 var nodeFlow = ""
 
-function Profile_Handle() {
-  if (version && version < 670) return
-  var selection = PProfile == 1 ? "001" : PProfile == 8 ? "010" : PProfile == 9 ? "011" : String(PProfile)
-  var sections = content0.split(/^\s*\[([\w-]+)\][ \t]*\r?$/m)
+function ProfileRemoteResources(body) {
+  var selection = PProfile == 0 ? "111" : PProfile == 1 ? "001" : PProfile == 8 ? "010" :
+    PProfile == 9 ? "011" : String(PProfile)
+  var sections = body.split(/^[ \t]*\[([\w-]+)\][ \t]*\r?$/m)
   var resources = {}
   var fields = [Field.server, Field.filter, Field.rewrite]
   fields.forEach(function (field, index) {
     if (selection[index] != "1") return
-    var section = sections.findIndex((part, i) => i % 2 == 1 && part == field)
+    var section = sections.findIndex((part, i) => i % 2 == 1 && part.toLowerCase() == field)
     if (section < 0) return
-    var rows = sections[section + 1].split("\n").map(row => row.trim()).filter(row => /^https?:\/\//i.test(row))
+    var rows = sections[section + 1].split("\n").map(row => row.trim()).filter(row => /^https?:\/\/[^/?#\s,]+/i.test(row))
     if (rows.length) resources[field] = rows
   })
-  if (Object.keys(resources).length) return AddResourceURL(resources)
+  return resources
 }
 
 //
 //流量信息
 //{bytes_used: 1073741824, bytes_remaining: 2147483648, expire_date: 1653193966}}
 var Finfo={}
+var manualFlowSummary = ""
 if (Pflow && Pflow != 1) {
   var flowValues = Pflow.split(":")
   var flowDate = Date.parse(flowValues[0]) / 1000
@@ -865,6 +873,7 @@ if (Pflow && Pflow != 1) {
   var flowUsed = Number(flowValues[2] || 0) * 1024 ** 3
   if (Number.isFinite(flowDate) && Number.isFinite(flowTotal) && Number.isFinite(flowUsed) && flowTotal >= 0 && flowUsed >= 0) {
     Finfo = {bytes_used: flowUsed, bytes_remaining: flowTotal ? Math.max(0, flowTotal - flowUsed) : 1, expire_date: flowDate}
+    if (Pinfo) manualFlowSummary = FlowSummary(flowTotal, flowUsed, flowDate)
   }
 }
 
@@ -883,6 +892,7 @@ function Rocket_flow(info) {
   if (Number.isFinite(used) && Number.isFinite(quota)) {
     Finfo = {bytes_used: used, bytes_remaining: quota ? Math.max(0, quota - used) : 1}
     if (Number.isFinite(date)) Finfo.expire_date = date
+    manualFlowSummary = ""
   }
   if (Pinfo && !nodeFlow) nodeFlow = FlowSummary(quota, used, date)
 }
@@ -982,7 +992,11 @@ function Parser() {
     if (!body) return FailInput("订阅返回空内容", "请检查订阅地址和提供方的返回内容。")
     if (body.toLowerCase() == "wrong-link") return FailInput("资源链接无效", "请检查资源地址。")
     if (IsErrorResponse(body)) return FailInput("订阅返回错误信息", "请检查订阅地址、服务状态或 User-Agent。")
-    type0 = PProfile != 0 ? "profile" : Type_Check(content0)
+    // 有可添加条目的配置段优先识别，避免将远程链接当成节点 URI。
+    var detectProfile = (!typeU || typeU == "X") && Pdst !== "filter" && Pdst !== "rewrite" && !PRelay &&
+      /^(?:[ \t]*(?:[#;][^\r\n]*)?\r?\n)*[ \t]*\[[a-z][\w-]*\][ \t]*(?:\r?\n|$)/i.test(body)
+    var profileResources = PProfile != 0 || detectProfile ? ProfileRemoteResources(body) : null
+    type0 = PProfile != 0 || (profileResources && Object.keys(profileResources).length) ? "profile" : Type_Check(content0)
     if (type0 == "wrong-field") {
       var kind = typec.split("-")[0]
       var category = {server: "节点", rewrite: "重写", filter: "分流"}[kind]
@@ -1000,11 +1014,13 @@ function Parser() {
       return FailInput(title, step)
     }
     if (type0 == "profile") {
-      if (PProfile == 0) PProfile = "111"
-      var action = Profile_Handle()
+      var resources = profileResources || ProfileRemoteResources(body)
+      var labels = {server_remote: "节点", filter_remote: "分流", rewrite_remote: "重写"}
+      var counts = Object.keys(resources).map(field => labels[field] + " " + resources[field].length + " 条")
+      var action = counts.length && !(version && version < 670) ? AddResourceURL(resources) : undefined
       NotifyResource("ℹ️ 检测到完整配置", [
         action ? "点按通知，选择要添加的远程资源。" : "请从配置中复制所需资源并手动添加。"
-      ], "", action)
+      ], counts.join(noticeSeparator), action)
       return ""
     }
 
@@ -1129,7 +1145,7 @@ function ResourceParse() {
 
   if (flag == 1) {
     var nodes = isQuanX(total.filter(Boolean).join("\n")).filter(Boolean)
-    if (Pinfo && !nodeFlow) nodeFlow = FlowCheck(nodes)
+    if (Pinfo && !nodeFlow) nodeFlow = manualFlowSummary || FlowCheck(nodes)
     var converted = nodes.length
     if (nodes.length && (Pin0 || Pout0)) nodes = Filter(nodes, Pin0, Pout0)
     var filterParameter = "regex"
@@ -3034,7 +3050,7 @@ function SIP2QuanX(content, sources = []) {
     if (Pinfo && !nodeFlow) {
       var used = Finfo.bytes_used
       var remaining = Finfo.bytes_remaining
-      nodeFlow = FlowSummary(used + remaining, used, Finfo.expire_date)
+      nodeFlow = manualFlowSummary || FlowSummary(used + remaining, used, Finfo.expire_date)
       if (!nodeFlow) {
         nodeFlow = "流量" + noticeSeparator + "已用 " + (used / 1024 ** 3).toFixed(2) + " GB"
         if (remaining === 0) nodeFlow += noticeSeparator + "剩余 0.00 GB"
