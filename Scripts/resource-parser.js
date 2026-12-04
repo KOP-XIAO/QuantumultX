@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-03 14:34⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-04 09:44⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -838,6 +838,7 @@ const nodeProtocolLabels = {
   ssd: "SSD", http: "HTTP", https: "HTTPS", socks: "SOCKS", socks5: "SOCKS5", ssocks: "SOCKS"
 }
 const nodeSkipped = new Map()
+const hy2TLSAdjustments = new Map()
 const preparedNodeSources = []
 const noticeExampleLimit = 3
 const noticeDetailNumbers = ["1️⃣", "2️⃣", "3️⃣"]
@@ -1383,6 +1384,14 @@ function ResourceParse(body, routingRules) {
     }
     if (nodes.length && Psfilter) nodes = FilterScript(nodes, Psfilter)
     nodeCounts.filtered = converted - nodes.length
+    var adjustmentGroups = new Map()
+    if (hy2TLSAdjustments.size && !PRelay) {
+      for (var row of new Set(nodes)) {
+        for (var source of hy2TLSAdjustments.get(row) || []) {
+          RecordNodeReason(adjustmentGroups, "hysteria2", source.hy2TLSAdjustment, true, source)
+        }
+      }
+    }
 
     if (nodes.length) {
       if (Prrname) {
@@ -1415,7 +1424,7 @@ function ResourceParse(body, routingRules) {
     if (Pflow == 1 && nodes.length) {
       Finfo = {bytes_used: 3073741824, bytes_remaining: 2147483648, expire_date: 1854193966}
     }
-    NotifyNodeResult(nodes.length, "", "", nodeContent)
+    NotifyNodeResult(nodes.length, "", "", nodeContent, [...adjustmentGroups.values()])
     var allFiltered = converted > 0 && nodeCounts.filtered == converted
     if (!output && !allFiltered) {
       if (loonRemote?.count) return ""
@@ -1499,12 +1508,13 @@ function NoticeFailureDetails(groups, skipped, limit) {
   return details
 }
 
-function NotifyNodeResult(kept, title = "", nextStep = "", nodeContent = "") {
+function NotifyNodeResult(kept, title = "", nextStep = "", nodeContent = "", adjustments = []) {
   var reasons = Array.from(nodeSkipped.values())
+  var adjusted = adjustments.reduce((sum, group) => sum + group.count, 0)
   var providerCount = clashProviderEntries.size
   var action = providerCount && !(version && version < 670) ?
     AddResourceURL({server_remote: [...clashProviderEntries.values()]}) : LoonRemoteAction()
-  var critical = reasons.some(item => item.critical) || nodeIssues.length > 0 || providerCount > 0 ||
+  var critical = adjusted > 0 || reasons.some(item => item.critical) || nodeIssues.length > 0 || providerCount > 0 ||
     !!(loonRemote?.count || loonRemote?.skipped)
   var showSummary = Pntf0 == 1
   var showNodes = Pcnt && nodeContent != ""
@@ -1520,6 +1530,7 @@ function NotifyNodeResult(kept, title = "", nextStep = "", nodeContent = "") {
     else if (!PNS && loonRemote?.count && !filteredOut) title = "ℹ️ 检测到 Loon 远程资源"
     else if (!kept) title = filteredOut ? "⚠️ 筛选后无节点" : "❌ 未导入节点"
     else if (PNS) title = "⚠️ " + PNS + " 条节点未导入"
+    else if (adjusted) title = "⚠️ 节点校验设置已调整"
     else if (critical) title = "⚠️ 节点处理需检查"
     else if (showNodes) title = "ℹ️ 节点解析明细"
     else title = showSummary ? "✅ 节点解析完成" : "ℹ️ 订阅流量"
@@ -1529,6 +1540,7 @@ function NotifyNodeResult(kept, title = "", nextStep = "", nodeContent = "") {
   for (var [label, count] of [["筛除", nodeCounts.filtered], ["跳过", PNS], ["去重", nodeCounts.duplicates]]) {
     if (!(label == "跳过" && skipInTitle) && (count || showAllCounts)) counts.push(label + " " + count + " 条")
   }
+  if (adjusted) counts.push("校验调整 " + adjusted + " 条")
 
   var details = []
   if (nextStep) details.push(nextStep)
@@ -1540,7 +1552,7 @@ function NotifyNodeResult(kept, title = "", nextStep = "", nodeContent = "") {
   details.push(...LoonRemoteDetails(action))
 
   var limit = noticeDetailLimit - Number(!!nodeFlow)
-  details.push(...NoticeFailureDetails(reasons, PNS, limit - details.length))
+  details.push(...NoticeFailureDetails(reasons.concat(adjustments), PNS + adjusted, limit - details.length))
   details.push(...nodeIssues.slice(0, limit - details.length))
   if (showSummary) {
     if (nodeCounts.unnamed) details.push("补全 " + nodeCounts.unnamed + " 个空节点名。")
@@ -3321,7 +3333,14 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = []) {
         var source = sources[i] || {format, raw}
         if (hy2Kind) {
           node = HY2Convert(hy2Kind, list0[i], source)
-          if (node) QXlist.push(node)
+          if (node) {
+            QXlist.push(node)
+            if (source.hy2TLSAdjustment) {
+              var adjustedSources = hy2TLSAdjustments.get(node) || []
+              adjustedSources.push(source)
+              hy2TLSAdjustments.set(node, adjustedSources)
+            }
+          }
           continue
         }
         var mieruKind = MieruLineKind(row)
@@ -4083,14 +4102,14 @@ function ClashSourceRecords(text, wrappedSnippet) {
   })
 }
 
-function NodeSkip(protocol, reason, critical = false, source = {format: "QuanX 结果"}) {
+function RecordNodeReason(groups, protocol, reason, critical, source) {
   var key = typeof protocol == "string" ? protocol.toLowerCase() : ""
   var label = Object.prototype.hasOwnProperty.call(nodeProtocolLabels, key) ? nodeProtocolLabels[key] : "节点"
   var group = label + "\n" + source.format + "\n" + reason
-  var item = nodeSkipped.get(group)
+  var item = groups.get(group)
   if (!item) {
     item = {label, reason, count: 0, critical: false, samples: []}
-    nodeSkipped.set(group, item)
+    groups.set(group, item)
   }
   item.count++
   item.critical ||= critical
@@ -4098,6 +4117,10 @@ function NodeSkip(protocol, reason, critical = false, source = {format: "QuanX �
     var sample = source.raw + (source.fields ? "\n（节点字段）" : "")
     if (!item.samples.includes(sample)) item.samples.push(sample)
   }
+}
+
+function NodeSkip(protocol, reason, critical = false, source = {format: "QuanX 结果"}) {
+  RecordNodeReason(nodeSkipped, protocol, reason, critical, source)
   PNS++
   return ""
 }
@@ -4179,8 +4202,8 @@ function HY2URI(line) {
   if (at < 1 || !address) NodeInvalid("缺少服务器或认证密码")
   var params = NodeQuery(match[2])
   if (params.ech || params.alpn && params.alpn != "h3") NodeInvalid("当前目标格式无法等价保留 URI 连接参数")
-  if (params.insecure !== undefined && params.allowinsecure !== undefined &&
-      NodeBool(params.insecure) != NodeBool(params.allowinsecure)) NodeInvalid("URI 证书校验开关冲突")
+  var allowInsecure = NodeBool(params.allowinsecure)
+  var insecure = NodeBool(params.insecure, allowInsecure ?? false)
   var ports = address[2] || "443"
   var gecko = /^gecko$/i.test(params.obfs || "")
   var geckoKey = params["gecko-password"]
@@ -4188,11 +4211,14 @@ function HY2URI(line) {
       (geckoKey !== undefined && params["obfs-password"] !== undefined && geckoKey !== params["obfs-password"])) {
     NodeInvalid("混淆模式与密钥字段冲突")
   }
+  var certPin = params.pinsha256
+  // QuanX 开启验证并指定证书指纹时，只核对指纹，跳过常规证书校验。
   return {
     host: address[1], port: ports.split(/[,-]/)[0], auth: decodeURIComponent(match[1].slice(0, at)),
     name: params.tag || decodeURIComponent(match[3] || ""), sni: params.sni || params.peer,
-    verification: NodeBool(params.insecure, NodeBool(params.allowinsecure, false)) ? "false" : "true",
-    certPin: params.pinsha256, udp: params.udp, obfs: params.obfs,
+    verification: insecure && !certPin ? "false" : "true",
+    insecureConflict: allowInsecure !== undefined && insecure !== allowInsecure ? insecure : undefined,
+    certPin, udp: params.udp, obfs: params.obfs,
     key: params.obfs ? params["obfs-password"] || params[gecko ? "gecko-password" : "salamander-password"] : params["salamander-password"],
     geckoSizing: ["obfs-min-packet-size", "obfs-max-packet-size", "minpacketsize", "maxpacketsize"]
       .some(key => params[key] !== undefined),
@@ -4326,7 +4352,58 @@ function LegacyNodeValue(value) {
     !/[,\x00-\x1f\x7f\u0085\u2028\u2029]/.test(value)
 }
 
-function HY2Serialize(node) {
+function HY2TLS(node, adjustments) {
+  var verification = node.verification
+  if (verification !== undefined && !/^(?:true|false)$/i.test(verification)) verification = NodeVerifyName(verification)
+  else if (verification !== undefined) verification = verification.toLowerCase()
+  var certPin = NodePin(node.certPin)
+  var keyPin = NodePin(node.keyPin)
+  var verifyOverride = TLSCertDomainValue(Pcert0)
+  var verifyByName = verifyOverride && verifyOverride != "true" && verifyOverride != "false"
+  var certOverride = Pcsha256 && NodePin(decodeURIComponent(Pcsha256))
+  var keyOverride = Ppsha256 && NodePin(decodeURIComponent(Ppsha256))
+  var hasPinOverride = certOverride || keyOverride
+  var sourceDisabled = verification == "false"
+  // 来源的指纹方式须能等价转换，或由明确指定的校验方式替代。
+  if ((node.pinOnly || (!node.native && sourceDisabled && (certPin || keyPin))) &&
+      !hasPinOverride && verifyOverride != "false" && !verifyByName) {
+    NodeInvalid("当前目标格式无法等价保留仅凭指纹验证的设置")
+  }
+  verification = verifyOverride || verification
+
+  if (verifyOverride == "false" || (verification == "false" && !hasPinOverride)) {
+    if (certPin || keyPin || hasPinOverride) {
+      adjustments.push("校验开关优先，已按" + (verifyOverride ? "资源参数 " + certKey : "来源 tls-verification") +
+        " 关闭证书校验，忽略 SHA-256 指纹")
+    }
+    return {verification, certPin: "", keyPin: ""}
+  }
+  if (hasPinOverride) {
+    var conflict = keyOverride ? certOverride || certPin || (keyPin && keyPin != keyOverride) :
+      keyPin || (certPin && certPin != certOverride)
+    if (conflict || node.pinOnly || (verification && verification != "true")) {
+      adjustments.push("校验参数冲突，已采用资源参数 " +
+        (keyOverride ? "psha 指定的公钥指纹" : "csha 指定的证书指纹"))
+    }
+    return {verification: "true", certPin: keyOverride ? "" : certOverride, keyPin: keyOverride}
+  }
+  if (verifyByName && (certPin || keyPin)) {
+    adjustments.push("已采用资源参数 " + certKey + " 指定的校验域名，忽略来源指纹")
+    return {verification, certPin: "", keyPin: ""}
+  }
+  if (certPin && keyPin) {
+    adjustments.push("同时设置了证书和公钥指纹，已采用公钥指纹")
+    certPin = ""
+  }
+  if (certPin || keyPin) {
+    if (sourceDisabled) adjustments.push("已按资源参数 " + certKey + " 开启校验并启用来源指纹")
+    else if (verification && verification != "true") adjustments.push("指纹校验优先，忽略来源校验域名")
+    verification = "true"
+  }
+  return {verification, certPin, keyPin}
+}
+
+function HY2Serialize(node, adjustments) {
   var host = NodeHost(node.host)
   if (node.native) host = node.host // 保留原生地址的方括号写法或无括号写法。
   if (!NodeSafeValue(node.auth)) NodeInvalid("认证密码缺失或含 QuanX 无法安全表示的字符")
@@ -4353,26 +4430,11 @@ function HY2Serialize(node) {
       NodeInvalid((gecko ? "Gecko" : "Salamander") + " 密钥缺失、少于 4 字节或无法安全表示")
     }
   }
-  var verification = node.verification
-  if (verification !== undefined && !/^(?:true|false)$/i.test(verification)) verification = NodeVerifyName(verification)
-  else if (verification !== undefined) verification = verification.toLowerCase()
-  var certPin = NodePin(node.certPin)
-  var keyPin = NodePin(node.keyPin)
-  // QuanX 忽略关闭验证时的指纹；Surge/Mihomo 另有替代常规验证的指纹模式。
-  if (node.pinOnly || (verification == "false" && (certPin || keyPin))) {
-    NodeInvalid("当前目标格式无法等价保留仅凭指纹验证的设置")
-  }
-  verification = TLSCertDomainValue(Pcert0) || verification
-  var certOverride = Pcsha256 && NodePin(decodeURIComponent(Pcsha256))
-  var keyOverride = Ppsha256 && NodePin(decodeURIComponent(Ppsha256))
-  if ((certPin && certOverride && certPin != certOverride) ||
-      (keyPin && keyOverride && keyPin != keyOverride) ||
-      (certPin && !keyPin && keyOverride)) NodeInvalid("资源参数与来源指纹冲突")
-  certPin = certPin || certOverride
-  keyPin = keyPin || keyOverride
-  if (certPin || keyPin) {
-    if (verification == "false") NodeInvalid("关闭证书验证会使 SHA-256 指纹失效")
-    verification = verification || "true"
+  var {verification, certPin, keyPin} = HY2TLS(node, adjustments)
+  if (node.insecureConflict !== undefined) {
+    var method = verification == "false" ? "关闭证书校验" : keyPin ? "核对公钥指纹" :
+      certPin ? "核对证书指纹" : "使用常规证书校验"
+    adjustments.unshift("URI 校验开关冲突，优先读取 insecure=" + Number(node.insecureConflict) + "。最终" + method)
   }
   var udp = NodeBool(node.udp, node.native ? undefined : true)
   if (Pudp0 == 1 || Pudp0 == -1) udp = Pudp0 == 1
@@ -4407,8 +4469,11 @@ function HY2Convert(kind, input, source) {
   if (!HY2Supported) return NodeSkip("hysteria2", "需要 Quantumult X build 965+", true, source)
   try {
     var line = kind == "clash" ? "" : input.trim()
-    return HY2Serialize(kind == "uri" ? HY2URI(line) : kind == "surge" ? HY2Surge(line) :
-      kind == "loon" ? HY2Loon(line) : kind == "quanx" ? HY2QuanX(line) : HY2Clash(input))
+    var adjustments = []
+    var row = HY2Serialize(kind == "uri" ? HY2URI(line) : kind == "surge" ? HY2Surge(line) :
+      kind == "loon" ? HY2Loon(line) : kind == "quanx" ? HY2QuanX(line) : HY2Clash(input), adjustments)
+    if (adjustments.length) source.hy2TLSAdjustment ??= adjustments.join("。")
+    return row
   } catch (err) {
     return NodeSkip("hysteria2", err.nodeReason || "无法安全读取节点字段", !!err.nodeReason, source)
   }
