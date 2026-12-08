@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-08 13:36⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-08 14:15⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -2772,8 +2772,11 @@ function ShadowrocketRedirect(row) {
   var match = /^("(?:\\.|[^"\\])+"|'(?:\\.|[^'\\])+'|\S+)[ \t]+(?:-[ \t]+(30[27])[ \t]+(\S+)|(\S+)[ \t]+(30[27]|header))(?:[ \t]+(?:#|;|\/\/).*)?$/i.exec(row.trim())
   if (!match || /^[a-z][\w-]*,/i.test(match[1])) return
   var target = match[3] || match[4]
-  if (!/^(?:https?:\/\/[^/?#\s]+|\$\d|\/[^/\s])/i.test(target)) return
-  return {pattern: UnquoteRuleField(match[1]), target, action: (match[2] || match[5]).toLowerCase()}
+  var action = (match[2] || match[5]).toLowerCase()
+  if (/^(?:https?:\/\/[^/?#\s]+|\$\d|\/[^/\s])/i.test(target) ||
+      action != "header" && /^tg:\/\/[a-z][\w-]*(?:[/?#][^\x00-\x20\x7f<>"\\]*)?$/i.test(target)) {
+    return {pattern: UnquoteRuleField(match[1]), target, action}
+  }
 }
 
 function IsLoonPlugin() {
