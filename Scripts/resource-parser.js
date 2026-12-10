@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-08 14:15⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-10 15:01⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -4921,7 +4921,11 @@ function Anytls2QX(subs,Pcert0) {
     var cnt=subs.split("anytls://")[1]
     type="anytls=";
     ip = cnt.split("@")[1].split("encry")[0].split("?")[0];
-    pwd = cnt.split("@")[0]? "password=" + cnt.split("@")[0]:"";
+    var encodedAuth = cnt.split("@", 1)[0]
+    // 兼容旧链接中未转义的字面百分号。
+    var auth = getValue(() => decodeURIComponent(encodedAuth), encodedAuth)
+    if (auth !== encodedAuth && !NodeSafeValue(auth)) NodeInvalid("AnyTLS URI 密码解码后无法安全表示")
+    pwd = auth ? "password=" + auth : "";
     ptls="over-tls=true"
     pcert = TLSCertParam(Pcert0, TLSFromURI(cnt));
     thost = cnt.indexOf("sni=") != -1? "tls-host="+cnt.split("sni=")[1].split(/&|#/)[0]:""
