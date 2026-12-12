@@ -6848,6 +6848,7 @@ function ClashWebSocket(node) {
     NodeInvalid("Clash WebSocket 的现行与旧式设置冲突")
   }
   if (path && (!NodeSafeValue(path) || /\s/.test(path))) NodeInvalid("Clash WebSocket 路径无法安全表示")
+  if (path && !path.startsWith("/")) path = "/" + path
   return {host: host || legacyHost, path}
 }
 
