@@ -3457,6 +3457,10 @@ function Rule_Policy(content, report, raw = content, exactDomain = false) {
     return skip("分流参数数量或附加参数无法识别，未擅自删除未知条件", true)
   }
   kind = kind.replace(/^ip-cidr6/i, "ip6-cidr").replace(/^domain/i, "host")
+  if (/^ip-cidr$/i.test(kind)) {
+    var cidrIp = match.split("/", 1)[0].replace(/^\[([^\]]+)\]$/, "$1")
+    if (cidrIp.includes(":") && IsBareIPv6(cidrIp)) kind = "ip6-cidr"
+  }
   if (/^host(?:-suffix)?$/i.test(kind)) match = match.replace(/^([^:\s]+):\d+$/, "$1")
   if (/^host-suffix$/i.test(kind)) match = match.replace(/^\./, "")
   return RuleNoteJoin(parts.note, [kind, match, Ppolicy || NormalizeRulePolicy(policy)].concat(options).join(", "))
