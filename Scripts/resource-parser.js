@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-15 07:45⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-15 07:55⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -2774,7 +2774,8 @@ function ShadowrocketRedirect(row) {
   var target = match[3] || match[4]
   var action = (match[2] || match[5]).toLowerCase()
   if (/^(?:https?:\/\/[^/?#\s]+|\$\d|\/[^/\s])/i.test(target) ||
-      action != "header" && /^tg:\/\/[a-z][\w-]*(?:[/?#][^\x00-\x20\x7f<>"\\]*)?$/i.test(target)) {
+      action != "header" && !/^(?:https?|file|filesystem|javascript|vbscript|data|blob|about):/i.test(target) &&
+      /^[a-z][a-z0-9+.-]*:\/\/[\w.$-]+(?:[/?#][^\x00-\x20\x7f<>"\\]*)?$/i.test(target)) {
     return {pattern: UnquoteRuleField(match[1]), target, action}
   }
 }
