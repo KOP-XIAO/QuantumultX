@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-10 15:01⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-15 07:45⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -6846,13 +6846,21 @@ function ClashWebSocket(node) {
   }
   var host = ClashTransportHost(options.headers, "WebSocket")
   var legacyHost = ClashTransportHost(node["ws-headers"], "WebSocket")
-  var path = options.path || node["ws-path"]
+  function normalizePath(value) {
+    if (!value) return value
+    if (!NodeSafeValue(value) || /\s/.test(value)) NodeInvalid("Clash WebSocket 路径无法安全表示")
+    // 完整 URL 只提供请求路径和查询串，不覆盖节点地址或 Host。
+    var absolute = value.match(/^(?:https?|wss?):\/\/[^/?#]+([^#]*)/i)
+    if (absolute) value = absolute[1]
+    return value.startsWith("/") ? value : "/" + value
+  }
+  var path = normalizePath(options.path)
+  var legacyPath = normalizePath(node["ws-path"])
   if (host && legacyHost && host.toLowerCase() != legacyHost.toLowerCase() ||
-      options.path && node["ws-path"] && options.path != node["ws-path"]) {
+      path && legacyPath && path != legacyPath) {
     NodeInvalid("Clash WebSocket 的现行与旧式设置冲突")
   }
-  if (path && (!NodeSafeValue(path) || /\s/.test(path))) NodeInvalid("Clash WebSocket 路径无法安全表示")
-  return {host: host || legacyHost, path}
+  return {host: host || legacyHost, path: path || legacyPath}
 }
 
 function ClashHTTPTransport(node) {
