@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-15 09:30⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-16 07:32⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -1462,10 +1462,6 @@ function ResourceParse(body, routingRules) {
     ], "", action)
     return ""
   } else if (type0 == "unknown") {
-    if (nodeTarget && HttpProxyParts(content0)) {
-      NotifyNodeResult(1, {nodeContent: content0.trim(), relay: false})
-      return content0
-    }
     if (typeQ == "rewrite" && content0.split("\n").every(IsRuleMetadata)) {
       NotifyRuleResult("重写", [], ruleReport, true)
       return ""
@@ -1842,24 +1838,43 @@ function SubscriptionURL(content) {
     return wrapped || subscriptionPath || resourceFile || tokenPath || subscriptionQuery ? url : ""
 }
 
-// 单条合法 HTTP(S) 代理 URI 可由 QuanX 导入。混合订阅也用同一地址校验。
+// HTTP(S) 的认证段、地址段或整个 user:pass@host:port 均可能使用 Base64。
 function HttpProxyParts(content) {
-  var url = /^(https?):\/\/([^/?#\s]+)\/?(?:\?[^#\s]*)?(?:#([^\r\n]*))?$/i.exec(content.trim())
+  var url = /^(https?):\/\/([^?#\s]+)(?:\?[^#\s]*)?(?:#([^\r\n]*))?$/i.exec(content.trim())
   if (!url) return null
-  var authority = url[2], at = authority.lastIndexOf("@"), credentials = ""
-  var endpoint = authority.slice(at + 1)
+  var authority = url[2].replace(/\/$/, "")
   var encoded = /^[a-z0-9+/_-]+={0,2}$/i
-  if (at >= 0) {
-    credentials = authority.slice(0, at)
-    if (encoded.test(credentials)) credentials = Base64.decode(credentials, true)
-    if (!/^[^@:\s]+:[^@\s]*$/.test(credentials)) return null
-  } else if (encoded.test(endpoint)) {
-    endpoint = Base64.decode(endpoint, true)
+  function unpack(value) {
+    var token = getValue(() => decodeURIComponent(value), value)
+    return encoded.test(token) ? Base64.decode(token, true) : null
   }
-  var address = /^([a-z0-9]+(?:[.-][a-z0-9]+)*|\[[a-f0-9:.]+\])(?::(\d{1,5}))?$/i.exec(endpoint)
-  if (!address || (address[1].startsWith("[") && !IsBareIPv6(address[1].slice(1, -1)))) return null
-  if (address[2] ? Number(address[2]) < 1 || Number(address[2]) > 65535 : !credentials) return null
-  return {endpoint, credentials, tls: url[1].toLowerCase() == "https", tag: url[3]}
+  var packed = !authority.includes("@") && !authority.includes(":") ? unpack(authority) : null
+  if (packed != null) authority = packed
+  var at = authority.lastIndexOf("@")
+  var endpoint = authority.slice(at + 1)
+  var user = "", secret = ""
+  if (at >= 0) {
+    var credentials = authority.slice(0, at)
+    var decoded = packed == null && !credentials.includes(":") ? unpack(credentials) : null
+    if (decoded != null) credentials = decoded
+    var separator = credentials.indexOf(":")
+    if (separator < 1) return null
+    user = credentials.slice(0, separator)
+    secret = credentials.slice(separator + 1)
+    if (packed == null && decoded == null) {
+      if (credentials.includes("/")) return null
+      user = getValue(() => decodeURIComponent(user), user)
+      secret = getValue(() => decodeURIComponent(secret), secret)
+    }
+    if (!LegacyNodeValue(user) || secret && !LegacyNodeValue(secret)) return null
+  }
+  var address = /^(\[[a-f0-9:.]+\]|[^:/@\s]+)(?::(\d{1,5}))?$/i.exec(endpoint)
+  if (!address || !address[2] && !user) return null
+  var tls = url[1].toLowerCase() == "https"
+  try {
+    endpoint = NodeHost(address[1]) + ":" + NodePort(address[2] || (tls ? 443 : 80))
+  } catch (err) { return null }
+  return {endpoint, user, secret, tls, tag: url[3]}
 }
 
 function Type_Check(subs) {
@@ -2036,6 +2051,9 @@ function Type_Check(subs) {
         }
         content0 = jsonNodes ? VMessShareRecords(decodedSubscription) : decodedSubscription
       }
+    } else if (allowNodeExtensions && HttpProxyParts(subs)) {
+      typec = "server-uri"
+      type = "Subs"
     } else if (typeU == "nodes" && typeQ == "server") {
       type = "Subs"
     } else if (typeQ == "filter") {
@@ -3704,14 +3722,13 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = fa
                     node = row.split(/[?#]/, 1)[0].includes("@") ? DirectShareNode(type, row, source) :
                       ShadowrocketShareNode(type, row, ReadShareURI(row), source)
                     if (node && tag0) node = URI_TAG(node, tag0)
-                } else if (type == "https" || type == "http") {
+                } else if (/^https?$/i.test(type)) {
                     var proxy = HttpProxyParts(row)
                     if (!proxy) {
                       NodeSkip(sourceType, "HTTP(S) 链接未包含可识别的代理地址", false, source)
                       continue
                     }
                     node = HPS2QX(row, proxy, Ptfo, Pcert0, PTls13)
-                    node = tag0 ? URI_TAG(node, tag0) : node
                 } else if (type == "vless" && version<821) {
                   NodeSkip("vless", "需要 Quantumult X build 821+", true, source)
                   continue
@@ -3875,19 +3892,17 @@ function SIP2QuanX(content, sources = []) {
 //HTTPS 类型 URI 转换成 QUANX 格式
 function HPS2QX(uri, proxy, Ptfo, Pcert0, PTls13) {
   var fields = [proxy.endpoint]
-  if (proxy.credentials) {
-    var separator = proxy.credentials.indexOf(":")
-    var user = proxy.credentials.slice(0, separator)
-    var secret = proxy.credentials.slice(separator + 1)
-    if (!LegacyNodeValue(user) || (secret && !LegacyNodeValue(secret))) NodeInvalid("HTTP 代理认证字段无法安全表示")
-    fields.push("username=" + user, "password=" + secret)
-  }
+  if (proxy.user) fields.push("username=" + proxy.user, "password=" + proxy.secret)
+  var query = uri.split("#", 1)[0].split("?").slice(1).join("?")
   if (proxy.tls) {
     fields.push("over-tls=true", TLSCertParam(Pcert0, TLSFromURI(uri)), "tls13=" + (PTls13 == 1))
-    var match = /[?&](?:peer|sni)=([^&#]*)/i.exec(uri.split("#", 1)[0])
+    var match = /(?:^|&)(?:peer|sni)=([^&]*)/i.exec(query)
     if (match && match[1]) fields.push("tls-host=" + TLSHostValue(decodeURIComponent(match[1])))
   }
-  fields.push("fast-open=" + (Ptfo == 1), "tag=" + (proxy.tag ? decodeURIComponent(proxy.tag) : proxy.endpoint))
+  var name = (/(?:^|&)tag=([^&]+)/i.exec(query) || [])[1] || proxy.tag ||
+    (/(?:^|&)remarks?=([^&]+)/i.exec(query) || [])[1] || proxy.endpoint
+  name = getValue(() => decodeURIComponent(name), name).replace(/[\r\n\u0085\u2028\u2029]/g, " ").replace(/,/g, "，")
+  fields.push("fast-open=" + (Ptfo == 1), "tag=" + name)
   return "http=" + fields.join(", ")
 }
 
