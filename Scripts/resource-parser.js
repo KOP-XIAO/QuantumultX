@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-15 07:55⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-15 09:30⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -739,6 +739,7 @@ var PcheckU = DecodeParameter(resourceParams.get("checkurl") ?? "")
 typeQ = PRelay != "" ? "server" : typeQ
 const nodeTarget = /^(?:server|uri|unsupported)$/i.test(typeQ)
 var typec = ""
+var clashRouting, hostsRows, outboundFormat
 var Pflow = resourceParams.get("flow") ?? 0
 var PProfile = resourceParams.get("profile") ?? 0
 var Palpn = nodeTarget && version >= 712 ? ALPNValue(DecodeParameter(resourceParams.get("alpn") ?? "")) : ""
@@ -1388,7 +1389,7 @@ function FailInput(title, step, body) {
 }
 
 function ResourceParse(body, routingRules) {
-  var ruleReport = {failures: [], hostnameFailures: [], changes: new Map(), warnings: [],
+  var ruleReport = {failures: RuleFailureLog(), hostnameFailures: [], changes: new Map(), warnings: [],
     filtered: 0, duplicates: 0, hostnameFiltered: 0, hostnameEmpty: false,
     ignoredRegex: false, rewriteRequired: false}
   //预处理，分流/重写等处理完成
@@ -1422,7 +1423,8 @@ function ResourceParse(body, routingRules) {
     total = unique.join("\n")
   } else if (type0 == "Rule") {
     flag = 3
-    var sourceRows = routingRules ? V2rayNRuleRows(routingRules, ruleReport) : content0.split("\n")
+    var sourceRows = routingRules ? V2rayNRuleRows(routingRules, ruleReport) :
+      clashRouting ? ClashRoutingRows(clashRouting, ruleReport) : hostsRows || FilterResourceRows(content0)
     if (typec == "filter-shadowrocket") sourceRows = ShadowrocketRuleSets(sourceRows, ruleReport)
     var sourceName = link0.split(/[?#]/, 1)[0].replace(/^https?:\/\/[^/]+/i, "").split("/").pop()
     if (!routingRules && (typec == "filter-loon" || IsLoonPlugin() || /\.lsr(?:[?#]|$)/i.test(link0) ||
@@ -1430,6 +1432,9 @@ function ResourceParse(body, routingRules) {
       sourceRows = sourceRows.flatMap(row => LoonDomainOR(row) || [row])
     }
     total = Rule_Handle(sourceRows, Pout0, Pin0, ruleReport)
+    // 配置缺少有效前置条件时避免放大兜底策略的作用范围。
+    if (clashRouting && ruleReport.failures.groups.some(group => !group.compatibility))
+      total = total.filter(row => !/^-?final\s*,/i.test(RuleNoteBody(row)))
     if (Preg || Pregout) {
       var active = total.filter(row => !RuleNoteBody(row).startsWith("-")).length
       total = FilterRuleRegex(total)
@@ -1487,7 +1492,14 @@ function ResourceParse(body, routingRules) {
     var converted = nodes.length
     if (!converted && !PNS && !nodeCounts.emptyList && !clashProviderEntries.size && !loonRemote?.count &&
         RequestNodeUARetry(body)) return ""
-    if (nodes.length && (Pin0 || Pout0)) nodes = filterNodes(node => Scheck(node, Pin0) != 0 && Scheck(node, Pout0) != 1)
+    if (nodes.length && (Pin0 || Pout0)) {
+      var includeName = CompileNodeKeywords(Pin0)
+      var excludeName = CompileNodeKeywords(Pout0)
+      nodes = filterNodes(node => {
+        var name = NodeTagParts(node)[1].toUpperCase()
+        return (!includeName || includeName(name)) && (!excludeName || !excludeName(name))
+      })
+    }
     var filterParameter = "regex"
     try {
       if (nodes.length && Preg) {
@@ -1514,13 +1526,13 @@ function ResourceParse(body, routingRules) {
     var relayRules = []
 
     if (nodes.length) {
-      if (Prrname) {
-        Prn = Prrname;
-        nodes = nodes.map(Rename);
-      }
+      if (Prrname) nodes = nodes.map(CompileRename(Prrname))
       if (Pregdel) {
-        delreg = Pregdel
-        nodes = nodes.map(DelReg)
+        var remove = new RegExp(Pregdel, "gmi")
+        nodes = nodes.map(row => {
+          var [head, name] = NodeTagParts(row)
+          return head + name.replace(remove, "")
+        })
       }
       if (Psrename) nodes = RenameScript(nodes, Psrename)
       if (Preplace.length) {
@@ -1531,16 +1543,13 @@ function ResourceParse(body, routingRules) {
           return false
         })
       }
-      if (Prname) {
-        Prn = Prname;
-        nodes = nodes.map(Rename);
-      }
+      if (Prname) nodes = nodes.map(CompileRename(Prname))
       if (Pemoji) {
         if (keptSources) nodes = filterNodes(node => node.includes("tag="))
         nodes = emoji_handle(nodes, Pemoji)
       }
       if (Psuffix == 1 || Psuffix == -1) nodes = nodes.map(Psuffix == 1 ? type_suffix : type_prefix)
-      nodes = nodes.map(type_handle).map(emoji_prefix_handle).map(tag_handle)
+      nodes = nodes.map(row => tag_handle(emoji_prefix_handle(type_handle(row))))
       var finalized = FinalizeNodes(nodes, keptSources, adjustmentGroups)
       nodes = finalized.nodes
       relayRules = finalized.rules
@@ -1571,7 +1580,7 @@ function ResourceParse(body, routingRules) {
   // 说明先随规则完成转换和筛选，输出到不支持说明的客户端时才降级。
   var rows = total.split("\n").map(RuleNoteOutput)
   var empty = !rows.some(row => row.trim())
-  var emptyList = empty && (routingRules ? !ruleReport.failures.length && !ruleReport.filtered :
+  var emptyList = empty && (routingRules || clashRouting ? !ruleReport.failures.length && !ruleReport.filtered :
     content0.split("\n").every(IsRuleMetadata))
   if (empty && ruleReport.ignoredRegex && !ruleReport.failures.length && !ruleReport.hostnameFailures.length &&
       !ruleReport.filtered && !ruleReport.hostnameFiltered) {
@@ -1699,7 +1708,7 @@ function NotifyNodeResult(kept, {failed = false, filteredOut = false, nextStep =
     if (nodeCounts.renamed) details.push("为 " + nodeCounts.renamed + " 个重名节点添加编号。")
   }
   if (Pntf0 != 0 && (Pdbg || typeU == "X")) {
-    var formats = {Subs: "节点列表", QuanX: "QuanX", Clash: "Clash", Surge: "Surge"}
+    var formats = {Subs: "节点列表", QuanX: "QuanX", Clash: outboundFormat || "Clash", Surge: "Surge"}
     if (formats[type0]) details.push("识别格式" + noticeSeparator +
       (typec == "server-loon" ? "Loon" : typec == "server-shadowrocket" ? "Shadowrocket" : formats[type0]))
   }
@@ -1891,17 +1900,55 @@ function Type_Check(subs) {
       subsn.some(row => LoonRewriteKind(RuleNoteBody(row).trim(), loonSection))
     var standaloneFinal = /^final[ \t]*,[^,\r\n]+$/i.test(subs.trim())
     var allowNodeExtensions = ["server", "uri", "unsupported"].indexOf(String(typeQ).toLowerCase()) != -1
-    var extendedClash = ExtendedClashSnippet(subs)
+    if ((typeQ == "filter" || Pdst == "filter") && (!typeU || ["rule", "X", "clash"].includes(typeU))) {
+      if ((clashRouting = ClashRoutingDocument(content0))) { typec = "filter-clash"; return "Rule" }
+      if ((hostsRows = HostsBlockRows(content0))) { typec = "filter-hosts"; return "Rule" }
+    }
+    var extendedClash = allowNodeExtensions && !clashDocument && ExtendedClashSnippet(subs)
     var extendedLines = subsn.some(ExtendedNodeLine)
-    var vmessRecords
+    var vmessRecords, outboundRecords
     var decodedSubscription
     var encodedPayload
+    // 明确分段的本地配置只读取目标段。已由专用入口处理的远程资源、Loon 和小火箭保持原路径。
+    if ((!typeU || ["X", "module", "nodes", "list", "rule"].includes(typeU)) &&
+        /^(?:[ \t]*(?:(?:[#;]|\/\/)[^\r\n]*)?\r?\n)*[ \t]*\[[\w -]+\][ \t]*(?:\r?\n|$)/i.test(content0)) {
+      var parts = content0.split(/^[ \t]*\[([\w -]+)\][ \t]*\r?$/m)
+      var target = Pdst == "filter" || Pdst == "rewrite" ? Pdst : typeQ
+      if (parts.length >= 5) {
+        var selected = []
+        for (var part = 1; part < parts.length; part += 2) {
+          var section = parts[part].toLowerCase()
+          if (target == "filter" && /^(rule|filter|filter_local)$/.test(section) ||
+              target == "server" && /^(server_local|proxy)$/.test(section)) selected.push(parts[part + 1])
+        }
+        if (selected.some(value => value.trim())) {
+          content0 = selected.join("\n")
+          if (target == "server") {
+            typec = "server"
+            return "Subs"
+          }
+          var filterRows = content0.split("\n")
+          typec = filterRows.some(IsShadowrocketRuleSet) && filterRows.every(row => IsRuleMetadata(row) || IsShadowrocketRuleSet(row)) ?
+            "filter-shadowrocket" : "filter"
+          return "Rule"
+        }
+        if (target == "rewrite" && rewriteProfileSection.test(subs)) {
+          typec = "rewrite-surge-profile"
+          return "sgmodule"
+        }
+      }
+    }
     if (IsHTML(subs)) {
       type = "web";
     } else if (typeQ == "rewrite" && Pdst !== "filter" && (!typeU || typeU == "X" || typeU == "module") &&
         /^[ \t]*\[proxy\][ \t]*\r?$/im.test(subs) && rewriteProfileSection.test(subs)) {
       typec = "rewrite-surge-profile"
       type = "sgmodule"
+    } else if ((outboundRecords = ReadOutboundJSON(subs))) {
+      typec = "server-outbounds"
+      if (!allowNodeExtensions) return "wrong-field"
+      content0 = OutboundRows(outboundRecords)
+      return "Clash"
     } else if ((vmessRecords = ReadVMessShareJSON(subs))) {
       typec = "server-v2rayn-json"
       type = allowNodeExtensions ? "Subs" : "wrong-field"
@@ -1935,7 +1982,7 @@ function Type_Check(subs) {
       // 2022-07-20 remove constrain && !/\[(Proxy|server_local)\]/.test(subs) adter html
       typec = "filter"
       type = (typeQ == "unsupported" || typeQ =="filter")? "Rule":"wrong-field";
-    } else if (typeU == "domain-set") {// 仅限用户指定为 domain-set；((DomainK.some(RuleCheck) || typeU == "domain-set") && subs.indexOf("[Proxy]") == -1 && typeU != "nodes") {
+    } else if (typeU == "domain-set" || typeU == "clash-domain") {
       typec = "filter-domain-set"
       type = (typeQ == "unsupported" || typeQ =="filter")? "Rule":"wrong-field";
     } else if (subsn.length >= 1 && SubK2.some(NodeCheck2) && !/\[(Proxy|filter_local)\]/.test(subs)) { //未b64加密的多行URI 组合订阅
@@ -1964,6 +2011,18 @@ function Type_Check(subs) {
       if (type == "Subs") content0 = SIP2QuanX(content0, preparedNodeSources)
     } else if ((encodedPayload = NodeSubscriptionPayload(subs)) &&
         (decodedSubscription = DecodeNodeSubscription(encodedPayload))) {
+      if (decodedSubscription.outbounds) {
+        typec = "server-outbounds"
+        if (!allowNodeExtensions) return "wrong-field"
+        content0 = OutboundRows(decodedSubscription.outbounds)
+        return "Clash"
+      }
+      if (decodedSubscription.clash) {
+        typec = "server"
+        if (!allowNodeExtensions) return "wrong-field"
+        content0 = Clash2QX(decodedSubscription.clash, decodedSubscription.raw, preparedNodeSources)
+        return "Clash"
+      }
       var jsonNodes = Array.isArray(decodedSubscription)
       typec = jsonNodes ? "server-v2rayn-json" : "server-b64"
       type = allowNodeExtensions ? "Subs" : "wrong-field"
@@ -2027,12 +2086,10 @@ function FinalizeNodes(content, sources, adjustments) {
   for (var entry of entries) {
     let {head, name} = entry
     var source = entry.source
-    var indexToken = useIndex && /node_index_prefix(\d?)/.exec(entry.row)
-    if (indexToken) {
-      var style = /^[0-8]$/.test(indexToken[1]) ? indexToken[1] : "0"
-      var number = PatternN(String(nodes.length + 1), "", style)
-      head = head.replace(/node_index_prefix\d?/g, number)
-      name = name.replace(/node_index_prefix\d?/g, number)
+    if (useIndex) {
+      var replaceIndex = (_, style) => PatternN(String(nodes.length + 1), "", /^[0-8]$/.test(style) ? style : "0")
+      name = name.replace(/node_index_prefix(\d?)/g, replaceIndex)
+      head = head.replace(/node_index_prefix(\d?)/g, replaceIndex)
     }
     if (Pcap) name = Capitalize(name, Pcap)
     if (Pptn || Pnptn) name = PatternN(name, Pptn, Pnptn)
@@ -2069,10 +2126,22 @@ function FinalizeNodes(content, sources, adjustments) {
 
 // 为节点添加 server-check-url参数
 function Add_URL(cnt) {
-  if (cnt) {
-    cnt = cnt +", server_check_url="+PcheckU
-  }
-  return cnt
+  return cnt.replace(/,\s*server_check_url\s*=[^,]*/gi, "") + ", server_check_url=" + PcheckU
+}
+
+// 只写入独立字段。路径、密码及名称中可能出现相同文本。
+function SetNodeField(row, key, value) {
+  var pattern = new RegExp(",\\s*" + key + "\\s*=[^,]*", "i")
+  var field = ", " + key + "=" + value
+  if (pattern.test(row)) return row.replace(pattern, () => field)
+  return row.replace(/,\s*tag\s*=/i, match => field + match)
+}
+
+function NodeTagParts(row) {
+  var match = /,\s*tag\s*=/.exec(row)
+  if (!match) return [row, ""]
+  var start = match.index + match[0].length
+  return [row.slice(0, start), row.slice(start)]
 }
 
 //节点名重名时添加数字序号替换
@@ -2125,8 +2194,8 @@ function titleCase(str) {
 function type_prefix(item) {
   if (item.trim() != "") {
     var label = getnode_type(item, 0)
-    var parts = item.split("tag=")
-    return [parts[0] + "tag=", label ? "「" + label + "」" : "", parts[1]].join(" ")
+    var parts = NodeTagParts(item)
+    return [parts[0], label ? "「" + label + "」" : "", parts[1]].join(" ")
   }
 }
 
@@ -2165,7 +2234,7 @@ function emoji_prefix_handle(item) {
 function getnode_emoji(item,ind){
   ind = !/^(1|2)$/.test(ind) ? 2 : ind
   if(item.indexOf("tag=")!=-1) {
-    return get_emoji(ind,item.split("tag=")[1])[1]
+    return get_emoji(ind,NodeTagParts(item)[1])[1]
   }
 }
 
@@ -2187,7 +2256,7 @@ function tag_handle(item) {
 
 // 用于单条 URI 的 tag 参数, 直接指定节点名
 function URI_TAG(cnt0,tag0) {
-  cnt0 = cnt0.split("tag=")[0] + "tag=" + tag0
+  cnt0 = NodeTagParts(cnt0)[0] + tag0
   return cnt0
 }
 
@@ -2224,36 +2293,20 @@ function CDN(cnt) {
 }
 
 // 指定节点 host 参数
-function HOST_Handle(cnt,phost) {
-  phost="host="+phost+","
-  if (phost.indexOf("☠️") == -1) { //只替换已有host类型
-    cnt = cnt.replace(/host\s*\=(.*?)\,/,phost)
-  } else { // 为已有的替换，为没有的增加 obfs-host\tls-host
-    phost=phost.split("☠️")[0]
-    if (/-host\s*\=/.test(cnt)) {// 如已有 host 参数
-      cnt = cnt.replace(/host\s*\=(.*?)\,/,phost+", ")
-    } else if (/over-tls\s*\=\s*true/.test(cnt)) { // 如无host，但可以增加
-      cnt = cnt+", tls-"+phost
-    } else if (/obfs\s*\=/.test(cnt)) {
-      cnt = cnt + ", obfs-"+phost
-    }
-  }
+function HOST_Handle(cnt, phost) {
+  var force = phost.includes("☠️")
+  var host = phost.split("☠️")[0]
+  var existing = /,\s*((?:tls-|obfs-)?host)\s*=/i.exec(cnt)
+  if (existing) return SetNodeField(cnt, existing[1], host)
+  if (force && QXNodeField(cnt, "over-tls") == "true") return SetNodeField(cnt, "tls-host", host)
+  if (force && QXNodeField(cnt, "obfs")) return SetNodeField(cnt, "obfs-host", host)
   return cnt
 }
 
 // 指定节点 obfs=xx-http 参数
-function OBFS_Handle(cnt,pobfs) {
-  if (pobfs == "shttp") {
-    pobfs="obfs="+"shadowsocks-http"
-  } else if (pobfs == "vhttp") {
-    pobfs="obfs="+"vmess-http"
-  } else { 
-    pobfs="invalid"
-  }
-  if (/obfs\s*\=\s*http/.test(cnt) && pobfs!="invalid") { //只替换有 obfs=http 参数
-    cnt = cnt.replace(/obfs\s*\=\s*http/,pobfs)
-  }
-  return cnt
+function OBFS_Handle(cnt, pobfs) {
+  var value = pobfs == "shttp" ? "shadowsocks-http" : pobfs == "vhttp" ? "vmess-http" : ""
+  return value && QXNodeField(cnt, "obfs") == "http" ? SetNodeField(cnt, "obfs", value) : cnt
 }
 
 // 指定节点 tls-no-session-ticket/reuse 参数
@@ -3049,7 +3102,7 @@ function Rewrite_Filter(subs, Pin, Pout, report) {
         var noteParts = RuleNoteSplit(subs[i].trim());
         subi = noteParts.body;
         var isHostname = /^hostname\s*=/i.test(subi)
-        if (subi != "" && (subi.indexOf(" url ")!=-1 || subi.indexOf("host")!=-1 || /^(?:ip-cidr|ip6-cidr|geoip|ip-asn|user-agent|final)\s*,/i.test(subi) || subi.indexOf(" url-and-header ")!=-1 || isHostname)) {
+        if (subi != "" && (subi.indexOf(" url ")!=-1 || /^(?:host(?:-suffix|-keyword|-wildcard)?|ip-cidr|ip6-cidr|geoip|ip-asn|user-agent|final)\s*,/i.test(subi) || subi.indexOf(" url-and-header ")!=-1 || isHostname)) {
             const notecheck = (item) => subi.indexOf(item) == 0
             if (noteK.some(notecheck)) { // 注释项跳过 
                 continue;
@@ -3079,7 +3132,7 @@ function Rewrite_Filter(subs, Pin, Pout, report) {
 
 function MergeRewriteHostnames(rows, report) {
   if (!rows.length) return ""
-  var prepend = [], append = [], needsReformat = false
+  var prepend = [], append = [], needsReformat = false, invalidHost = ""
   function validHostname(host) {
     var address = host.replace(/^\[([^\]]+)\]$/, "$1")
     return IsRuleHostname(host) || address.includes(":") && IsBareIPv6(address)
@@ -3107,8 +3160,14 @@ function MergeRewriteHostnames(rows, report) {
       if (!validHostname(host)) {
         var portHost = /^(\[[^\]\s]+\]|[^:\s]+):\d+$/.exec(host)
         if (!portHost || !validHostname(portHost[1])) {
-          hostnameFailure(raw, "hostname 含无法识别的主机名或模块参数")
-          return ""
+          // 排除项不可静默消失，否则可能扩大通配主机的生效范围。
+          if (name.startsWith("-")) {
+            hostnameFailure(raw, "hostname 含无法识别的排除项")
+            return ""
+          }
+          invalidHost ||= raw
+          needsReformat = true
+          continue
         }
         name = (name.startsWith("-") ? "-" : "") + portHost[1]
         needsReformat = true
@@ -3118,23 +3177,29 @@ function MergeRewriteHostnames(rows, report) {
     var target = operator && operator[1].toUpperCase() == "INSERT" ? prepend : append
     target.push({raw, names})
   }
-  var seen = new Map(), merged = []
+  var seen = new Map(), merged = [], conflicts = new Set()
   for (var entry of prepend.reverse().concat(append)) {
     for (var name of entry.names) {
       var key = name.toLowerCase().replace(/^-/, "").replace(/\.$/, "")
       var excluded = name.startsWith("-")
       if (seen.has(key)) {
-        if (seen.get(key) != excluded) {
-          hostnameFailure(entry.raw, "hostname 同时包含相同主机的启用和排除条目")
-          return ""
-        }
+        var index = seen.get(key)
+        if (excluded != merged[index].startsWith("-")) conflicts.add(index)
+        if (excluded) merged[index] = name
         needsReformat = true
         continue
       }
-      seen.set(key, excluded)
+      seen.set(key, merged.length)
       merged.push(name)
     }
   }
+  // 同名冲突的排除项必须在可能命中的通配符前生效，其他主机保持相对顺序。
+  if (conflicts.size) merged = merged.filter((_, i) => conflicts.has(i)).concat(merged.filter((_, i) => !conflicts.has(i)))
+  if (invalidHost && !merged.length) {
+    hostnameFailure(invalidHost, "hostname 含无法识别的主机名或模块参数")
+    return ""
+  }
+  if (invalidHost && (Pntf0 == 1 || Pcnt)) hostnameFailure(invalidHost, "已保留可识别主机名，忽略无效项")
   if (!Phin0 && !Phout0 && !Preg && !Pregout) {
     if (rows.length == 1 && !needsReformat) {
       return RuleNoteBody(rows[0]).trim().replace(/^hostname/i, "hostname")
@@ -3151,7 +3216,7 @@ function MergeRewriteHostnames(rows, report) {
 
 //Rewrite 筛选的函数
 function Rcheck(content, param) {
-    name = content.toUpperCase()
+    var name = content.toUpperCase()
     if (param) {
         var flag = 0; //没命中
         const checkpara = (item) => name.indexOf(item.toUpperCase()) != -1;
@@ -3252,6 +3317,22 @@ function V2rayNRuleRows(rules, report) {
 }
 
 //分流规则转换及过滤(in&out)，可用于 surge 及 quanx 的 rule-list
+function FilterResourceRows(text) {
+  // 普通逐行规则不需要 YAML 解析。只展开明确的 payload 数组，不拆分规则内部的逗号。
+  if (/^(?:[ \t]*(?:#[^\r\n]*)?\r?\n)*[ \t]*payload:[ \t]*/.test(text) &&
+      (/^[ \t]*payload:[ \t]*\[/m.test(text) || /^[ \t]*-[ \t]+['"][^,\r\n]+,/m.test(text))) {
+    try {
+      var yaml = new YAML()
+      var rows = yaml.parse(text)?.payload
+      if (!yaml.errors.length && Array.isArray(rows) &&
+          rows.every(row => typeof row == "string" && row && !/[\r\n]/.test(row))) {
+        return rows.map(row => row.startsWith(".") && !row.includes(",") ? '"' + row + '"' : row)
+      }
+    } catch (err) {} // 非标准订阅继续逐行处理
+  }
+  return text.split("\n")
+}
+
 function Rule_Handle(subs, Pout, Pin, report) {
   var active = []
   var disabled = []
@@ -3276,6 +3357,7 @@ function Rule_Handle(subs, Pout, Pin, report) {
   }
   var nlist = Phide == 1 ? active : [...disabled, ...active]
   var mode = ruleInterfaceModes[Number(Pfcr) - 1]
+  if (!mode && !Pvia) return nlist
   var converted = nlist.map(item => RuleNoteMap(item, body => {
     if (/^-?final\s*,/i.test(body)) return body
     // 保留原生附加项及行首说明。
@@ -3296,7 +3378,7 @@ function IsShadowrocketRuleSet(row) {
   return /^rule-set[ \t]*,/i.test(RuleNoteBody(row.trim()))
 }
 
-function ShadowrocketRuleSets(rows, report) {
+function ShadowrocketRuleSets(rows, report, originals) {
   var refs = rows.filter(IsShadowrocketRuleSet)
   if (!refs.length) return rows
   var local = rows.filter(row => !IsShadowrocketRuleSet(row))
@@ -3321,7 +3403,7 @@ function ShadowrocketRuleSets(rows, report) {
     if (!reason) report.ruleSets = entries
   }
   if (reason) {
-    for (var ref of refs) report.failures.push({rule: ref, reason, critical: true})
+    for (var ref of originals || refs) report.failures.push({rule: ref, reason, critical: true})
   }
   return local
 }
@@ -3410,6 +3492,11 @@ function Rule_Policy(content, report, raw = content, exactDomain = false) {
   var fields = SplitRuleFields(body)
   if (!fields) return skip("分流字段引号未闭合")
   if (fields.length == 1) {
+    if (typeU == "clash-domain") {
+      var value = UnquoteRuleField(fields[0]).split("#", 1)[0].trim()
+      fields[0] = value.startsWith(".") ? "*" + value : value
+      exactDomain = !value.startsWith("+.")
+    }
     var listRule = RuleListEntry(fields[0], exactDomain)
     return listRule ? RuleNoteJoin(parts.note, listRule) : skip("无法识别为分流规则、域名或 IP 地址")
   }
@@ -3458,9 +3545,11 @@ function Rule_Policy(content, report, raw = content, exactDomain = false) {
     return skip("分流参数数量或附加参数无法识别，未擅自删除未知条件", true)
   }
   kind = kind.replace(/^ip-cidr6/i, "ip6-cidr").replace(/^domain/i, "host")
-  if (/^ip-cidr$/i.test(kind)) {
-    var cidrIp = match.split("/", 1)[0].replace(/^\[([^\]]+)\]$/, "$1")
-    if (cidrIp.includes(":") && IsBareIPv6(cidrIp)) kind = "ip6-cidr"
+  if (/^(?:ip-cidr|ip6-cidr)$/i.test(kind)) {
+    var cidr = RuleCIDR(match)
+    if (!cidr) return skip("IP 地址或前缀长度无效")
+    kind = cidr.ipv6 ? "ip6-cidr" : /^ip-cidr$/i.test(kind) ? kind : "ip-cidr"
+    match = cidr.value
   }
   if (/^host(?:-suffix)?$/i.test(kind)) match = match.replace(/^([^:\s]+):\d+$/, "$1")
   if (/^host-suffix$/i.test(kind)) match = match.replace(/^\./, "")
@@ -3472,19 +3561,22 @@ function IsRuleHostname(domain) {
   return domain.length <= 254 && /^(?:[\p{L}\p{N}\p{M}_*?-]{1,63}\.)*[\p{L}\p{N}\p{M}_*?-]{1,63}\.?$/u.test(domain)
 }
 
-function RuleListEntry(field, exactDomain, policy = Ppolicy || "Shawn") {
-  var quoted = /^['"]/.test(field)
-  var value = quoted ? UnquoteRuleField(field) : field.split("#", 1)[0].trim()
+function RuleCIDR(value) {
   var address = value.split("/")
   var ip = address[0].replace(/^\[([^\]]+)\]$/, "$1")
   var ipv6 = ip.includes(":") && IsBareIPv6(ip)
-  var ipv4 = ip == address[0] && IsIPv4(ip)
-  if (ipv4 || ipv6) {
-    var bits = ipv6 ? 128 : 32
-    var prefix = address[1] ?? String(bits)
-    if (address.length > 2 || !/^\d{1,3}$/.test(prefix) || Number(prefix) > bits) return ""
-    return (ipv6 ? "ip6-cidr, " : "ip-cidr, ") + ip + "/" + prefix + ", " + policy
-  }
+  if (!ipv6 && (ip != address[0] || !IsIPv4(ip))) return
+  var bits = ipv6 ? 128 : 32
+  var prefix = address[1] ?? String(bits)
+  if (address.length > 2 || !/^\d{1,3}$/.test(prefix) || Number(prefix) > bits) return
+  return {ipv6, value: ip + "/" + prefix}
+}
+
+function RuleListEntry(field, exactDomain, policy = Ppolicy || "Shawn") {
+  var quoted = /^['"]/.test(field)
+  var value = quoted ? UnquoteRuleField(field) : field.split("#", 1)[0].trim()
+  var cidr = RuleCIDR(value)
+  if (cidr) return (cidr.ipv6 ? "ip6-cidr, " : "ip-cidr, ") + cidr.value + ", " + policy
   if (/^\d+(?:\.\d+){3}$/.test(value)) return ""
   var leadingDot = value.startsWith(".")
   var domain = value.replace(/^\+?\./, "")
@@ -3523,25 +3615,13 @@ function ReplaceReg(rows, replacements) {
 }
 
 // read parameters 2026-05-17
-function param(res,org,mbody) {
-  if(mbody.indexOf(org)!=-1) {
-    tmp=mbody.split(org)[1].split("&")[0].split("#")[0].replace(/\s/,"")
-    tmp = tmp!=""? res+"="+tmp : ""
-    return tmp
-  }
-  else return ""
+function Reality_Handle(options) {
+  var fields = []
+  if (options.pbk) fields.push("reality-base64-pubkey=" + TLSHostValue(options.pbk))
+  if (options.sid) fields.push("reality-hex-shortid=" + TLSHostValue(options.sid))
+  if (options.flow == "xtls-rprx-vision" || options.xtls == "2") fields.push("vless-flow=xtls-rprx-vision")
+  return fields.join(", ")
 }
-
-// get reality parameters
-function Reality_Handle(cnt) {
-//add reality-base64-pubkey, reality-hex-shortid, vless-flow=xtls-rprx-vision
-  a1=param("reality-base64-pubkey","pbk=",cnt)
-  a2=param("reality-hex-shortid","sid=",cnt)
-  a3=(cnt.indexOf("flow=xtls-rprx-vision")!=-1 || cnt.indexOf("xtls=2")!=-1)? "vless-flow=xtls-rprx-vision": ""
-  rnt=[a1,a2,a3].filter(Boolean).join(", ")
-  return rnt
-}
-
 
 //混合订阅类型，用于未整体进行 base64 encode 以及已经 decode 后的类型
 function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = false) {
@@ -3586,7 +3666,7 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = fa
             var sourceType = record ? "vmess" : uri ? uri[1] : (list0[i].match(/^[^=]+=\s*([a-z][\w-]*)\s*,/i) || [])[1] || list0[i].split("=")[0].trim()
             var skippedBefore = PNS
             var listi = record ? "" : list0[i].replace(/ /g, "")
-            var tag0 = !record && list0[i].indexOf("tag=")!=-1 ? list0[i].split(/\&*(emoji|udp|tfo|cert|rename|replace)\=/)[0].split("tag=")[1] : ""
+            var tag0 = uri && (/[?&]tag=([^&#]+)/.exec(row.split("#", 1)[0]) || [])[1]
             list0[i] = (type=="ssr") ? list0[i].split(/#|,|，/)[0] : list0[i] // 2023-04-18 remove type == "vmess" ||
             const NodeCheck = (item) => listi.toLowerCase().indexOf(item) != -1;
             const NodeCheck1 = (item) => listi.toLowerCase().indexOf(item) == 0;
@@ -3614,14 +3694,14 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = fa
                     if (node && tag0) node = URI_TAG(node, tag0)
                 } else if (type == "ssr") {
                     node = SSR2QX(list0[i], Pudp, Ptfo)
-                    node = tag0 != "" ? URI_TAG(node, tag0) : node
+                    node = tag0 ? URI_TAG(node, tag0) : node
                 } else if (type == "ss") {
                     node = SS2QX(list0[i], Pudp, Ptfo, source)
                     if (node && tag0) node = URI_TAG(node, tag0)
                 } else if (type == "ssd") {
                     node = SSD2QX(list0[i], Pudp, Ptfo)
                 } else if (type == "trojan") {
-                    node = row.split(/[?#]/, 1)[0].includes("@") ? TJ2QX(list0[i], Pudp, Ptfo, Pcert0, PTls13) :
+                    node = row.split(/[?#]/, 1)[0].includes("@") ? DirectShareNode(type, row, source) :
                       ShadowrocketShareNode(type, row, ReadShareURI(row), source)
                     if (node && tag0) node = URI_TAG(node, tag0)
                 } else if (type == "https" || type == "http") {
@@ -3631,18 +3711,18 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = fa
                       continue
                     }
                     node = HPS2QX(row, proxy, Ptfo, Pcert0, PTls13)
-                    node = tag0 != "" ? URI_TAG(node, tag0) : node
+                    node = tag0 ? URI_TAG(node, tag0) : node
                 } else if (type == "vless" && version<821) {
                   NodeSkip("vless", "需要 Quantumult X build 821+", true, source)
                   continue
                 } else if (type == "vless" ) { // version 150 support vless 
-                  node=VL2QX(list0[i], Pudp, Ptfo, Pcert0, PTls13, source)
+                  node=DirectShareNode(type, row, source)
                 } else if (type == "anytls") { // 2026-04-15 tls 类型支持
                   if (version <914) {
                     NodeSkip("anytls", "需要 Quantumult X build 914+", true, source)
                     continue
                   } else {
-                    node=Anytls2QX(list0[i],Pcert0)
+                    node=DirectShareNode(type, row, source)
                   }
                 } else if (QuanXK.some(NodeCheck1)) { // QuanX type 
                     var native = normalized ? row : isQuanX(list0[i], source)[0]
@@ -3695,20 +3775,8 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = fa
 }
 
 // Vmess Aead  关闭-默认开启
-function AeadVmess(cnt,aeadp) {
-  let paead = aeadp == -1? "aead=false" : "aead=true" 
-  if (/^vmess\s*\=/.test(cnt)) {
-    if (/aead\s*\=/.test(cnt)) {
-      cnt = cnt.replace(/aead\s*\=.*\,/,paead+",")
-    } else {
-      cnts = cnt.split(",")
-      cnts.push(paead)
-      //console.log(cnts)
-      cnt=cnts.join(", ")
-    }
-
-  }
-  return cnt
+function AeadVmess(cnt, aeadp) {
+  return /^vmess\s*=/.test(cnt) ? SetNodeField(cnt, "aead", aeadp != -1) : cnt
 }
 
 //新版本tls 的检验（存在sha256 参数时）
@@ -3727,7 +3795,6 @@ function QX_TLS(cnt, Pcert0, PTls13, preserveVerificationDefault = false) {
   cnt = cnt.replace(/(,\s*tag)\s*=/g, "$1=")
   var sourceVerification = QXNodeField(cnt, "tls-verification")
   var override = TLSCertDomainValue(Pcert0)
-  var tls13 = PTls13 == 1 ? "tls13=true, " : ""
   if (sourceVerification !== undefined) {
     var verification = override || TLSCertDomainValue(sourceVerification)
     if (!verification) NodeInvalid(version < 938 && sourceVerification.includes(".")
@@ -3740,20 +3807,11 @@ function QX_TLS(cnt, Pcert0, PTls13, preserveVerificationDefault = false) {
     var cert = TLSCertParam(Pcert0)
     cnt = cnt.replace(/,\s*tag=/, ", " + cert + ", tag=")
   }
-  if (tls13 !="") {
-  if(cnt.indexOf("tls13") != -1){
-    cnt = cnt.replace(RegExp("tls13.*?\,", "gmi"), tls13)
-  } else if(cnt.indexOf("obfs=over-tls")!=-1 || /over\-tls\s*\=\s*true/.test(cnt) || cnt.indexOf("obfs=wss")!=-1){
-    cnt = cnt.replace(new RegExp("tag\s*\=", "gmi"), tls13+"tag=")
+  if (PTls13 == 1 && (QXNodeField(cnt, "tls13") !== undefined || HasTLSTransport(cnt))) {
+    cnt = SetNodeField(cnt, "tls13", true)
   }
-  }
-  if (!/^(shadowsocks|trojan|vmess|vless|anytls)/.test(cnt.trim())) { //关闭非 ss/ssr/trojan/vmess/vless 类型的 udp
-    udp =  "udp-relay=false, "
-    if(cnt.indexOf("udp-relay") != -1){
-      var cnt = cnt.replace(RegExp("udp\-relay.*?\,", "gmi"), udp)
-    }else{
-      var cnt = cnt.replace(new RegExp("tag\s*\=", "gmi"), udp+"tag=")
-    }
+  if (!/^(shadowsocks|trojan|vmess|vless|anytls)/.test(cnt.trim())) {
+    cnt = SetNodeField(cnt, "udp-relay", false)
   }
   return cnt
 }
@@ -4012,7 +4070,7 @@ function ShadowrocketNode(node, source) {
 }
 
 function SharePathField(path) {
-  if (typeof path != "string" || !LegacyNodeValue(path) || /\s|tag\s*=/i.test(path)) {
+  if (typeof path != "string" || !LegacyNodeValue(path) || /\s/.test(path)) {
     NodeInvalid("WebSocket 或 HTTP 路径无法安全表示")
   }
   return "obfs-uri=" + (path.startsWith("/") ? path : "/" + path)
@@ -4137,22 +4195,10 @@ function FilterRuleRegex(rows) {
 }
 
 // 判断节点过滤的函数
-function Scheck(content, param) {
-    var name = (content.match(/,\s*tag=(.*)$/) || ["", ""])[1].toUpperCase()
-    param = param ? param.map(Dot2) : param // 对符号.的特殊处理
-    if (param) {
-        var flag = 0;
-        for (var i = 0; i < param.length; i++) {
-            var params = param[i].split(".").map(ToDot);
-            const checkpara = (item) => name.indexOf(item.toUpperCase()) != -1;
-            if (params.every(checkpara)) {
-                flag = 1
-            }
-        }//for
-        return flag
-    } else { //if param
-        return 2
-    }
+function CompileNodeKeywords(terms) {
+  if (!terms) return
+  var groups = terms.map(term => Dot2(term).split(".").map(part => ToDot(part).toUpperCase()))
+  return name => groups.some(group => group.every(word => name.includes(word)))
 }
 
 function FilterScript(servers, script) {
@@ -4272,6 +4318,13 @@ function VMessShareRecords(records) {
 
 function DecodeNodeSubscription(payload) {
   var content = Base64.decode(payload, true)
+  var outbounds = ReadOutboundJSON(content)
+  if (outbounds) return {outbounds}
+  var snippet = ExtendedClashSnippet(content)
+  if (snippet || /^[ \t]*["']?(?:proxies|proxy-providers)["']?[ \t]*:/m.test(content) ||
+      /^\s*\{[\s\S]*"(?:proxies|proxy-providers)"\s*:/.test(content)) {
+    return {clash: snippet || content, raw: content}
+  }
   var vmessRecords = ReadVMessShareJSON(content)
   if (vmessRecords) return vmessRecords
   var rows = content.split("\n")
@@ -4285,20 +4338,117 @@ function DecodeNodeSubscription(payload) {
 }
 
 function ExtendedClashSnippet(content) {
-  var text = content.trim()
-  if (!/\b(?:hysteria2|hy2|mieru)\b/i.test(text)) return ""
+  var text = content.trim().replace(/^(?:#[^\n]*\n\s*)+/, "")
+  if (!/^(?:[-{\[]|(?:name|type|server|port)\s*:)/.test(text) ||
+      !/["']?type["']?\s*:\s*["']?(?:hysteria2|hy2|mieru|ssr?|vmess|vless|trojan|anytls|http|socks5)\b/i.test(text)) return ""
   if (/^[{\[]/.test(text)) {
     try {
       var input = JSON.parse(text)
       var nodes = Array.isArray(input) ? input : [input]
-      if (nodes.some(node => node && ExtendedClashType(node.type)) &&
-          nodes.every(node => node && typeof node.type == "string")) {
-        return JSON.stringify({proxies: nodes})
-      }
+      if (nodes.some(node => node && (ExtendedClashType(node.type) || node.server && node.port)) &&
+          nodes.every(node => node && typeof node.type == "string")) return JSON.stringify({proxies: nodes})
+      return ""
     } catch (err) {}
   }
-  return /^-\s*\{/.test(text) && /(?:[{,]\s*["']?type["']?\s*:\s*["']?(?:hysteria2|hy2|mieru)\b)/i.test(text)
-    ? "proxies:\n" + text : ""
+  if (!/["']?\bserver["']?\s*:/.test(text) ||
+      !/["']?\bport["']?\s*:/.test(text)) return ""
+  if (/^-\s+/.test(text)) return "proxies:\n" + text
+  if (/^\{[\s\S]+\}$/.test(text)) return "proxies:\n  - " + text
+  if (/^(?:name|type|server|port)\s*:/.test(text) && !/^(?:proxies|rules|proxy-providers)\s*:/m.test(text))
+    return "proxies:\n  - " + text.replace(/\n/g, "\n    ")
+  return ""
+}
+
+// 完整配置仅在分流入口读取 rules。只取相关段，避免节点密码进入分流诊断。
+function ClashRoutingDocument(text) {
+  if (!/^[ \t]*(?:rules|"rules"|'rules')[ \t]*:/m.test(text) && !/^\s*\{[\s\S]*"rules"\s*:/.test(text)) return
+  var config
+  if (text.trimStart().startsWith("{")) {
+    try { config = JSON.parse(text) } catch (err) { return }
+  } else {
+    var sections = text.split(/^(?=[^\s#-][^\r\n:]*:)/m)
+    var relevant = sections.filter(part => /^["']?(?:rules|rule-providers)["']?[ \t]*:/.test(part)).join("\n")
+    if (!relevant) return
+    var yaml = new YAML()
+    config = yaml.parse(relevant)
+    if (yaml.errors.length) NodeInvalid("Clash 分流配置结构无效，请检查 rules 和 rule-providers")
+  }
+  if (Array.isArray(config?.rules) && (!config.rules.length || config.rules.some(row => typeof row == "string"))) return config
+}
+
+function ClashRoutingRows(config, report) {
+  var providers = config["rule-providers"] || {}
+  var rows = [], refs = [], references = []
+  function skip(rule, reason) { report.failures.push({rule, reason, critical: true}) }
+  for (var rule of config.rules) {
+    if (typeof rule != "string" || /[\r\n]/.test(rule)) {
+      skip("rules", "Clash 规则应为单行文本")
+      continue
+    }
+    if (!IsShadowrocketRuleSet(rule)) {
+      rows.push(rule.replace(/^MATCH\s*,/i, "final,"))
+      continue
+    }
+    var fields = SplitRuleFields(rule)
+    var provider = fields && Object.prototype.hasOwnProperty.call(providers, fields[1]) && providers[fields[1]]
+    if (!fields || !fields[2] || !ValidPolicy(fields[2]) || fields.slice(3).some(key => !/^no-resolve$/i.test(key))) {
+      skip(rule, "RULE-SET 含无法保留的附加条件")
+      continue
+    }
+    var policy = fields[2]
+    if (!provider || !["classical","domain","ipcidr"].includes(provider.behavior) ||
+        provider.format && !["yaml","text"].includes(provider.format)) {
+      skip(rule, "未找到对应的文本规则集，二进制 MRS 需先转换")
+    } else if (provider.type == "inline" && Array.isArray(provider.payload)) {
+      for (var value of provider.payload) {
+        if (typeof value != "string" || /[\r\n]/.test(value)) { skip(rule, "内联规则集条目无效"); continue }
+        if (provider.behavior == "classical") {
+          var parts = SplitRuleFields(value)
+          if (!parts || parts.length < 2 || parts.slice(2).some(key => !/^no-resolve$/i.test(key)) ||
+              /^(?:rule-set|final|match)$/i.test(parts[0])) { skip(value, "内联分流含额外条件或嵌套引用"); continue }
+          rows.push(parts.slice(0, 2).join(",") + "," + policy)
+        } else {
+          var entry = provider.behavior == "ipcidr" ? RuleCIDR(value) : null
+          var domain = value.startsWith(".") ? "*" + value : value
+          var converted = entry ? (entry.ipv6 ? "ip6-cidr," : "ip-cidr,") + entry.value + "," + policy :
+            provider.behavior == "domain" && IsRuleHostname(domain.replace(/^\+\./,"")) ?
+              RuleListEntry(domain, !domain.startsWith("+."), policy) : ""
+          if (converted) rows.push(converted)
+          else skip(value, "内联域名或 IP 无效")
+        }
+      }
+    } else if (provider.type == "http" && typeof provider.url == "string" &&
+        !provider.header && !provider.proxy && !provider.url.includes("#") &&
+        !/^https?:\/\/[^/?#]*@/i.test(provider.url) && ResourceRemoteEntry(provider.url, "规则集")) {
+      var suffix = provider.behavior == "domain" ? "#type=clash-domain" : ""
+      refs.push("RULE-SET," + provider.url.replace(/,/g, "%2C") + suffix + "," + policy)
+      references.push(rule)
+    } else skip(rule, "本地文件或含专用下载设置的规则集需手动添加")
+  }
+  if (refs.length && !rows.length && !report.failures.length) return ShadowrocketRuleSets(refs, report, references)
+  for (var ref of references) skip(ref, "远程规则集与本地规则混排，需按原顺序手动添加")
+  return rows
+}
+
+function HostsBlockRows(text) {
+  if (!/^[ \t]*(?:0\.0\.0\.0|127\.0\.0\.1|::)[ \t]+\S/m.test(text)) return
+  var result = [], mapped = new Set()
+  for (var line of text.split("\n")) {
+    var body = line.split("#", 1)[0].trim()
+    if (!body || body.startsWith(";")) continue
+    var [address, ...names] = body.split(/\s+/)
+    if (!names.length || !(IsIPv4(address) || address.includes(":") && IsBareIPv6(address))) return
+    if (!["0.0.0.0","127.0.0.1","::"].includes(address)) {
+      for (var name of names) mapped.add(name.toLowerCase())
+      continue
+    }
+    for (var name of names) {
+      if (!name.includes(".") || /(?:^|\.)localhost\.?$|^localhost\.localdomain\.?$/i.test(name) ||
+          !NodeHostname(name) || IsIPv4(name)) continue
+      result.push(name)
+    }
+  }
+  if (result.length) return result.filter(name => !mapped.has(name.toLowerCase())).map(name => "host," + name + ",reject")
 }
 
 function FlowMapKeys(text) {
@@ -4464,7 +4614,7 @@ function NodeFields(text, quoted) {
   return fields
 }
 
-function NodeQuery(text, formEncoding = true) {
+function NodeQuery(text, formEncoding = true, firstWins = false) {
   var params = Object.create(null)
   var query = (text || "").split("&").filter(Boolean)
   query.forEach(function (pair) {
@@ -4473,6 +4623,7 @@ function NodeQuery(text, formEncoding = true) {
     var key = decodeURIComponent(formEncoding ? field.replace(/\+/g, " ") : field).toLowerCase()
     var raw = pos < 0 ? "" : pair.slice(pos + 1)
     var value = decodeURIComponent(formEncoding ? raw.replace(/\+/g, " ") : raw)
+    if (firstWins && key in params) return
     if (key in params && params[key] !== value) NodeInvalid("URI 参数重复且值不同")
     params[key] = value
   })
@@ -4920,151 +5071,80 @@ function MieruConvert(kind, input, source) {
 // tls with reality
 //anytls://ip:port?security=reality&pbk=yourkey&sid=yourshortip&fp=chrome&sni=sample.com#Server-Anytls_Reality
 
-function Anytls2QX(subs,Pcert0) {
-  try {
-    var Nanytls=[];
-    var cnt=subs.split("anytls://")[1]
-    type="anytls=";
-    ip = cnt.split("@")[1].split("encry")[0].split("?")[0];
-    var encodedAuth = cnt.split("@", 1)[0]
-    // 兼容旧链接中未转义的字面百分号。
-    var auth = getValue(() => decodeURIComponent(encodedAuth), encodedAuth)
-    if (auth !== encodedAuth && !NodeSafeValue(auth)) NodeInvalid("AnyTLS URI 密码解码后无法安全表示")
-    pwd = auth ? "password=" + auth : "";
-    ptls="over-tls=true"
-    pcert = TLSCertParam(Pcert0, TLSFromURI(cnt));
-    thost = cnt.indexOf("sni=") != -1? "tls-host="+cnt.split("sni=")[1].split(/&|#/)[0]:""
-    thost = cnt.indexOf("peer=") != -1? "tls-host="+cnt.split("peer=")[1].split(/&|#/)[0]:thost
-    pudp = Pudp0 == -1 ? "udp-relay=false" : "udp-relay=true" // 默认开启
-    tag = cnt.indexOf("#") != -1 ? "tag=" + decodeURIComponent(cnt.split("#").slice(-1)[0]) : "tag= [anytls]" + ip
-    // reality
-    prlt= version>=914? Reality_Handle(cnt) : ""
-    if (prlt.includes("reality-base64-pubkey=")) pcert = ""
-    Nanytls.push(type + ip, pwd, ptls, pcert, pudp, thost, prlt, tag)
-    QX= Nanytls.filter(Boolean).join(", ")
-    return QX
-  } catch (error) {
-    if (error.nodeReason) throw error
-    return ""
+// 明文 URI 先分离认证、地址、参数、备注。兼容没有转义的字面百分号。
+function DirectShareNode(protocol, row, source) {
+  var share = ReadShareURI(row)
+  var at = share.address.lastIndexOf("@")
+  if (protocol == "vless" && (share.encoded || at < 0 ||
+      /(?:^|&)(?:obfs|obfsParam)=/i.test(share.query) && !/(?:^|&)(?:type|security)=/i.test(share.query))) {
+    return ShadowrocketShareNode(protocol, row, share, source)
   }
-}
-
-// Vless uri 转换成 QUANX 格式
-// vless://pwd@a.b.c.gq:443?encryption=none&security=tls&type=ws&host=a.b.c.d&path=dsjdaaaaj#VLESS_WSS
-// Vless Shadowrocket URI
-// vless://YXV0bzpkampkakAxLjEuMS4xOjY2NjY?remarks=vless&obfsParam=123.com&path=/jsjdj&obfs=websocket&tls=1&peer=abc.com&tfo=1
-//;vless=example.com:443, method=none, password=23ad6b10-8d1a-40f7-8ad0-e3e35cd32291, obfs=wss, obfs-uri=/ws, fast-open=false, udp-relay=false, tag=vless-ws-tls-01
-//vless://YXV0bzpkampkakAxLjEuMS4xOjY2NjY?remarks=vless&obfsParam=hshdh&path=/jsjdj&obfs=http&tls=1&peer=abc.com&tfo=1
-//vls = VLESS,1.1.1.1,443,"b0dd64e4-0fbd-4038-9139-d1f32a68a0dc",transport=ws,path=patha,host=host.com,udp=true,over-tls=true,tls-name=sni.co
-function VL2QX(subs, Pudp, Ptfo, Pcert0, PTls13, source) {
-  var nvless = []
-  var verification
-  var cnt = subs.split("vless://")[1]
-  var uri = cnt.split("#", 1)[0]
-  if (!uri.split("?", 1)[0].includes("@") ||
-      /[?&](?:obfs|obfsParam)=/i.test(uri) && !/[?&](?:type|security)=/i.test(uri)) {
-    return ShadowrocketShareNode("vless", subs, ReadShareURI(subs), source)
+  var endpoint = /^(.+):(\d+)\/?$/.exec(share.address.slice(at + 1))
+  if (at < 1 || !endpoint) NodeInvalid("分享链接缺少有效的服务器、端口或认证")
+  var host = endpoint[1]
+  if (/[:\[\]]/.test(host)) host = NodeHost(host)
+  else if (!LegacyNodeValue(host) || /[\s/@]/.test(host)) NodeInvalid("服务器地址无效")
+  var address = host + ":" + NodePort(endpoint[2])
+  var rawAuth = share.address.slice(0, at)
+  var secret = getValue(() => decodeURIComponent(rawAuth), rawAuth)
+  var anytls = protocol == "anytls", vless = protocol == "vless"
+  if (!LegacyNodeValue(secret) || anytls && secret != rawAuth && !NodeSafeValue(secret)) {
+    NodeInvalid(anytls ? "AnyTLS URI 密码解码后无法安全表示" : "认证字段无法安全表示")
   }
-  type = "vless=";
-  mtd= "method=none"
-  obfs=""
-  thost=""
-  ip = cnt.split("@")[1].split("encry")[0].split("?")[0];
-  pwd = cnt.split("@")[0]? "password=" + cnt.split("@")[0]:"";
-  thost = cnt.indexOf("sni=") != -1? "tls-host="+cnt.split("sni=")[1].split(/&|#/)[0]:""
-  thost = cnt.indexOf("peer=") != -1? "tls-host="+cnt.split("peer=")[1].split(/&|#/)[0]:thost
-  tag = cnt.indexOf("#") != -1 ? "tag=" + decodeURIComponent(cnt.split("#").slice(-1)[0]) : "tag= [vless]" + ip
- 
-  puri = ""
- 
-  pudp = (Pudp == 1 || cnt.indexOf("udp=1")!=-1) ? "udp-relay=true" : "udp-relay=false";
-  ptfo = (Ptfo == 1 || cnt.indexOf("tfo=1")!=-1)? "fast-open=true" : "fast-open=false";
-  //ptfo = cnt.indexOf("tfo=1") != -1? "fast-open=true" : ptfo
-  if (cnt.indexOf("&type=ws")!=-1 || cnt.indexOf("?type=ws")!=-1 || cnt.indexOf("type=http")!=-1 || cnt.indexOf("security=tls")!=-1 || cnt.indexOf("security=reality")!=-1) {//v2rayN uri
-    if(cnt.indexOf("type=http") != -1) {
-      obfs="obfs=http"
-    } else if (cnt.indexOf("type=ws") != -1) {
-      obfs = cnt.indexOf("security=tls") != -1 || cnt.indexOf("security=reality")!=-1? "obfs=wss" : "obfs=ws" 
-    } else if(cnt.indexOf("type=")==-1 || cnt.indexOf("type=tcp")!=-1) {
-      obfs = "obfs=over-tls"
-    } else if(cnt.indexOf("type=")!=-1 && cnt.indexOf("type=tcp")==-1) {//暂不支持类型
-    type="NS"
+  // 旧式明文链接沿用首个值，重复备注等不影响连接；证书校验仍检查原始查询串。
+  var options = NodeQuery((share.query || "").replace(/%(?![0-9a-f]{2})/gi, "%25"), false, true)
+  var name = share.fragment ? getValue(() => decodeURIComponent(share.fragment), share.fragment) :
+    " [" + protocol + "]" + address
+  name = name.replace(/[\r\n\u0085\u2028\u2029]/g, " ").replace(/,/g, "，")
+  var security = (options.security || "").toLowerCase()
+  var network = (options.type || options.network || "tcp").toLowerCase()
+  var ws = network == "ws" || network == "websocket"
+  var http = network == "http"
+  var tls = !vless || security == "tls" || security == "reality" || /^(?:1|true)$/i.test(options.tls)
+  var plugin = protocol == "trojan" && /^obfs-local(?:;|$)/i.test(options.plugin || "")
+  if (plugin) {
+    var pluginOptions = Object.create(null)
+    for (var part of options.plugin.split(";").slice(1)) {
+      var pos = part.indexOf("=")
+      if (pos > 0) pluginOptions[part.slice(0, pos)] = part.slice(pos + 1)
+    }
+    if ((pluginOptions.obfs || options.obfs) == "websocket") {
+      ws = true
+      options.host = pluginOptions["obfs-host"] || options["obfs-host"] || options.host
+      options.path = pluginOptions["obfs-uri"] || options["obfs-uri"] || options.path
+    }
   }
-    if (obfs == "obfs=wss") {
-      var options = NodeQuery(uri.slice(uri.indexOf("?") + 1), false)
-      var wssHost
-      if (options.security == "tls" && options.pbk === undefined && options.sid === undefined &&
-          !options.pcs && !options.pinsha256) {
-        var wss = VLESSWebSocketTLS(options.peer || options.sni, options.host, TLSFromURI(cnt), Pcert0, source)
-        wssHost = wss.host
+  if (http && tls) NodeInvalid("HTTP 传输与 TLS 的组合无法等价转换")
+  if (!/^(?:tcp|raw|none)$/.test(network) && (anytls || !ws && !http)) {
+    return NodeTransportSkip(protocol, network, source)
+  }
+  var sni = TLSHostValue(options.peer || options.sni)
+  var verification = tls ? TLSFromURI("?" + (share.query || "")) : ""
+  var reality = version >= 891 ? Reality_Handle(options) : ""
+  var fields = [protocol + "=" + address, "password=" + secret]
+  if (vless) fields.push("method=none")
+  if (ws || http) {
+    fields.push("obfs=" + (http ? "http" : tls ? "wss" : "ws"))
+    var wsHost = TLSHostValue(options.host) || sni
+    if (vless && tls) {
+      if (security == "tls" && options.pbk === undefined && options.sid === undefined && !options.pcs && !options.pinsha256) {
+        var wss = VLESSWebSocketTLS(sni, options.host, verification, Pcert0, source)
+        wsHost = wss.host
         verification = wss.verification
-      } else {
-        wssHost = TLSWebSocketHost(options.peer || options.sni, options.host)
-      }
-      thost = wssHost ? "obfs-host=" + wssHost : ""
-      if (options.path) puri = SharePathField(options.path)
-    } else {
-      thost1=cnt.indexOf("&host=") == -1? thost : "obfs-host=" + decodeURIComponent(cnt.split("&host=")[1].split("&")[0].split("#")[0])
-      thost2=cnt.indexOf("sni=") == -1? thost : "obfs-host=" + decodeURIComponent(cnt.split("sni=")[1].split("&")[0].split("#")[0]).replace(/\"|(Host\":)|\{|\}/g,"")
-      thost = thost1.length >= thost2.length ? thost1 : thost2;
-      puri = cnt.indexOf("&path=") == -1? puri : "obfs-uri=" + decodeURIComponent(cnt.split("&path=")[1].split("&")[0].split("#")[0])
+      } else wsHost = TLSWebSocketHost(sni, options.host)
     }
-  } 
-if(obfs=="obfs=wss" || obfs=="obfs=over-tls"){
-  ptls13 = PTls13 == 1 ? "tls13=true" : "tls13=false"
-  pcert = TLSCertParam(Pcert0, verification ?? TLSFromURI(cnt));
-} else {
-  pcert=""
-  ptls13=""
-}
-// Reality para 2025-12-30
-  prlt= version>=891? Reality_Handle(cnt) : ""
-  if (prlt.includes("reality-base64-pubkey=")) pcert = ""
-  nvless.push(type + ip, pwd, mtd, obfs, pcert, thost, puri, pudp, ptfo, prlt, tag)
-  QX = type!="NS"? nvless.filter(Boolean).join(", ")  : ""
-  if (type=="NS") {
-    var transport = /[?&](?:type|obfs)=([^&#]*)/.exec(cnt)
-    return NodeTransportSkip("vless", transport && transport[1], source)
-  }
-  return QX
-}
-
-//Trojan 类型 URI 转换成 QX, 包含小火箭类型
-function TJ2QX(subs, Pudp, Ptfo, Pcert0, PTls13) {
-    var ntrojan = []
-    var cnt = subs.split("trojan://")[1]
-    type = "trojan=";
-    if (cnt.indexOf(":443") != -1) {
-        ip = cnt.split("@")[1].split(":443")[0] + ":443";
-    } else {
-        ip = cnt.split("@")[1].split("?")[0].split("\n")[0].split("#")[0].trim(); //非 443 端口的奇葩机场？
-    }
-    pwd = cnt.split("@")[0]? "password=" + decodeURIComponent(cnt.split("@")[0]):"";
-    obfs = "over-tls=true";
-    thost = cnt.indexOf("sni=") != -1? "tls-host="+cnt.split("sni=")[1].split(/&|#/)[0]:""
-    thost = cnt.indexOf("peer=") != -1? "tls-host="+cnt.split("peer=")[1].split(/&|#/)[0]:thost
-    ptls13 = PTls13 == 1 ? "tls13=true" : "tls13=false"
-    puri = ""
-    pcert = TLSCertParam(Pcert0, TLSFromURI(cnt));
-    pudp = (Pudp == 1 || cnt.indexOf("udp=1")!=-1) ? "udp-relay=true" : "udp-relay=false";
-    ptfo = (Ptfo == 1 || cnt.indexOf("tfo=1")!=-1)? "fast-open=true" : "fast-open=false";
-    //ptfo = cnt.indexOf("tfo=1") != -1? "fast-open=true" : ptfo
-    tag = cnt.indexOf("#") != -1 ? "tag=" + decodeURIComponent(cnt.split("#").slice(-1)[0]) : "tag= [trojan]" + ip
-    if (cnt.indexOf("&plugin=obfs-local")!=-1) {//小火箭内的websocket写法
-    obfs = cnt.indexOf("obfs=websocket") != -1? "obfs=wss" : obfs 
-    thost=cnt.indexOf("obfs-host=") == -1? thost : "obfs-host=" + decodeURIComponent(cnt.split("obfs-host=")[1].split(";")[0].split("#")[0])
-    puri = cnt.indexOf("obfs-uri=") == -1? puri : "obfs-uri=" + decodeURIComponent(cnt.split("obfs-uri=")[1].split(";")[0].split("#")[0])
-    } else if (cnt.indexOf("&type=ws")!=-1 || cnt.indexOf("?type=ws")!=-1) {//v2rayN uri
-      obfs = cnt.indexOf("security=tls") != -1? "obfs=wss" : obfs 
-      thost=cnt.indexOf("&host=") == -1? thost : "obfs-host=" + decodeURIComponent(cnt.split("&host=")[1].split("&")[0].split("#")[0])
-      puri = cnt.indexOf("&path=") == -1? puri : "obfs-uri=" + decodeURIComponent(cnt.split("&path=")[1].split("&")[0].split("#")[0])
-    }
-    // Reality para 2025-12-31
-    prlt= version>=891? Reality_Handle(cnt) : ""
-    ntrojan.push(type + ip, pwd, obfs, pcert, thost, puri, pudp, ptfo,prlt,tag)
-    QX = ntrojan.filter(Boolean).join(", ");
-    //$notify("title","subtitle",QX)
-    return QX;
+  } else if (tls) fields.push(vless ? "obfs=over-tls" : "over-tls=true")
+  if (tls && (protocol == "trojan" || !options.pbk || !reality)) fields.push(TLSCertParam(Pcert0, verification))
+  if (tls && PTls13 == 1) fields.push("tls13=true")
+  if (anytls) fields.push("udp-relay=" + (Pudp0 != -1))
+  if (ws || http) {
+    if (wsHost) fields.push("obfs-host=" + wsHost)
+    if (options.path) fields.push(SharePathField(options.path))
+  } else if (sni) fields.push((vless && tls ? "obfs-host=" : "tls-host=") + sni)
+  if (!anytls) fields.push("udp-relay=" + (Pudp0 == 1 || /^(?:true|1)$/i.test(options.udp)),
+    "fast-open=" + (Ptfo0 == 1 || /^(?:true|1)$/i.test(options.tfo)))
+  fields.push(reality, "tag=" + name)
+  return fields.filter(Boolean).join(", ")
 }
 
 function joinx(total,item) {
@@ -5240,8 +5320,8 @@ try {
   }
   var hd = cnti.split(",tag=")[0]
   var tag = "tag="+cnti.split(",tag=")[1].split(",")[0].trim()
-  var tail = cnti.split(tag+",")
-  cnti = tail.length<=1?  cnti : String(hd + ","+tail[1].split("\r")[0] +"," + tag)
+  var tail = cnti.indexOf(",", hd.length + 1)
+  if (tail >= 0) cnti = hd + cnti.slice(tail).split("\r")[0] + "," + tag
   cnti = normalizeQXObfsUriValue(cnti)
   cntis = cnti.split(",").filter(Boolean).map(item => item.trim()) //防止节点名中有,符号而导致的错误情况
   tagfix = ""
@@ -5360,13 +5440,14 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
   var filteredOut = !hasOutput && (report.filtered > 0 || report.hostnameFiltered > 0)
   var hasResult = hasOutput || emptyList || filteredOut
   var showPreview = preview.length > 0
-  var failures = report.failures
+  var failures = report.failures.groups
   var compatibility = []
   if (hasOutput || filteredOut) {
-    failures = report.failures.filter(item => !item.compatibility)
-    if (Pntf0 == 1 || Pcnt) compatibility = report.failures.filter(item => item.compatibility)
+    failures = report.failures.groups.filter(item => !item.compatibility)
+    if (Pntf0 == 1 || Pcnt) compatibility = report.failures.groups.filter(item => item.compatibility)
   }
-  var skipped = failures.length
+  var skipped = failures.reduce((n, item) => n + item.count, 0)
+  var compatibleCount = compatibility.reduce((n, item) => n + item.count, 0)
   var changed = report.warnings.length
   var hostnameFailures = report.hostnameFailures
   var hostnameIssues = hostnameFailures.length
@@ -5383,7 +5464,7 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
   var counts = ["保留 " + kept + " 条"]
   if (report.filtered) counts.push("筛除 " + report.filtered + " 条")
   if (skipped && !skipInTitle) counts.push("跳过 " + skipped + " 条")
-  if (compatibility.length) counts.push("兼容跳过 " + compatibility.length + " 条")
+  if (compatibleCount) counts.push("兼容跳过 " + compatibleCount + " 条")
   if (changed) counts.push("行为变化 " + changed + " 条")
   if (report.duplicates) counts.push("去重 " + report.duplicates + " 条")
   if (hostnameCount || report.hostnameFiltered || hostnameIssues) counts.push("主机名 " + hostnameCount + " 个")
@@ -5394,7 +5475,7 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
     filteredOut ? "请检查筛选参数。" : !hasResult && !skipped && !hostnameIssues && !remoteDetails.length ?
       "未识别到可导入的规则。" : ""
   var details = remoteDetails.concat(NoticeFailureDetails(RuleFailureGroups(failures.concat(hostnameFailures, report.warnings, compatibility)),
-    changed + skipped + hostnameIssues + compatibility.length, noticeDetailLimit - Number(!!guidance) - remoteDetails.length))
+    changed + skipped + hostnameIssues + compatibleCount, noticeDetailLimit - Number(!!guidance) - remoteDetails.length))
   if (guidance) details.push(guidance)
   if (Pntf0 != 0 && (Pdbg || typeU == "X")) {
     var format = typec == "filter-v2rayn" ? "v2rayN JSON" : typec.endsWith("-shadowrocket") ? "Shadowrocket" :
@@ -5413,9 +5494,27 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
   else if (hostnameIssues && !changed) title = hostnameCount ? "⚠️ 重写主机名需检查" : "⚠️ 重写主机名未导入"
   else if (critical) title = "⚠️ " + kind + "处理需检查"
   else if (listing) title = "ℹ️ " + kind + "解析明细"
-  else if (compatibility.length) title = "ℹ️ " + kind + "解析汇总"
+  else if (compatibleCount) title = "ℹ️ " + kind + "解析汇总"
   else title = "✅ " + kind + "解析完成"
   NotifyResource(title, details, counts.join(noticeSeparator), action, listing)
+}
+
+// 失败总数用于结果判断。每个原因只持有通知能展示的不同原文。
+function RuleFailureLog() {
+  var reasons = new Map()
+  return {length: 0, groups: [], push(item) {
+    this.length++
+    var key = (item.compatibility ? "c:" : "f:") + item.reason
+    var group = reasons.get(key)
+    if (!group) {
+      group = {reason: item.reason, compatibility: item.compatibility, critical: false, count: 0, samples: []}
+      reasons.set(key, group)
+      this.groups.push(group)
+    }
+    group.count++
+    group.critical ||= !!item.critical
+    if (group.samples.length < noticeExampleLimit && !group.samples.includes(item.rule)) group.samples.push(item.rule)
+  }}
 }
 
 function RuleFailureGroups(failures) {
@@ -5426,9 +5525,11 @@ function RuleFailureGroups(failures) {
       group = {reason: item.reason, count: 0, critical: false, samples: []}
       groups.set(item.reason, group)
     }
-    group.count++
+    group.count += item.count ?? 1
     group.critical ||= !!item.critical
-    if (group.samples.length < noticeExampleLimit && !group.samples.includes(item.rule)) group.samples.push(item.rule)
+    for (var sample of item.samples ?? [item.rule]) {
+      if (group.samples.length < noticeExampleLimit && !group.samples.includes(sample)) group.samples.push(sample)
+    }
   }
   return Array.from(groups.values())
 }
@@ -5652,6 +5753,7 @@ function shuffle(arr) {
 
 //根据指定规则排序
 function Sort_KWD(cnt, strs, getRow, ascending, descending) {
+  var strlist, regj, dir
   strlist = strs.indexOf("<") != -1 ? strs.split("<"):strs.split(">")
   regj = strlist.map(item => RegExp(item, "i"))
   //dir = PsortX
@@ -5680,7 +5782,7 @@ function Sort_KWD(cnt, strs, getRow, ascending, descending) {
 
 function MixArr(cnt, dir, ascending, descending) {
   var cnt0=[]
-  for (i=0; i<cnt.length-1; i++){
+  for (var i=0; i<cnt.length-1; i++){
     //console.log(dir)
     cnt0 = dir ==1? cnt0.concat(cnt[i]):cnt0.concat(cnt[cnt.length-2-i])
   }
@@ -5689,55 +5791,31 @@ function MixArr(cnt, dir, ascending, descending) {
 }
 
 
-//正则删除节点名内的字符
-function DelReg(content) {
-    delreg = RegExp(delreg, "gmi")
-    content=content.replace(/tag\s*\=\s*/,"tag=")
-    cnt0 = content.split("tag=")[0]
-    cnt1 = content.split("tag=")[1].split(",")[0]
-    cnt2 = content.split("tag=")[1].split(",").length==1 ? "": content.split(cnt1)[1]
-    cnt = cnt0 + "tag=" + cnt1.replace(delreg, "")+cnt2
-    return cnt
-}
-
-//节点重命名
-function Rename(str) {
-    var server = str;
-    if (server.indexOf("tag=") != -1) {
-        hd = server.split("tag=")[0] // 非 name 部分
-        name = server.split("tag=")[1].split(",")[0].trim() // name 部分
-        tail = server.split("tag=")[1].split(",").length <=1 ? "" : server.split("tag=")[1].split(name)[1]
-        for (var i = 0; i < Prn.length; i++) {
-            nname = Prn[i].split("@")[1] ? decodeURIComponent(Prn[i].split("@")[1]) : Prn[i].split("@")[1];
-            oname = Prn[i].split("@")[0] ? decodeURIComponent(Prn[i].split("@")[0]) : Prn[i].split("@")[0];
-            if (oname && nname) { //重命名
-                var rn = escapeRegExp(oname)
-                name = name.replace(new RegExp(rn, "gm"), nname)
-            } else if (oname && nname == "") {//前缀
-                var nemoji = emoji_del(name)
-                if ((Pemoji == 1 || Pemoji == 2) && Prname ) { //判断是否有重复 emoji，有则删除旧有
-                    name = oname + nemoji //name.replace(name.split(" ")[0] + " ", name.split(" ")[0] + " " + oname)
-                } else { name = oname + name.trim() }
-            } else if (nname && oname == "") {//后缀
-                name = name.trim() + nname
-            } else if (oname && oname.indexOf("☠️") != -1) { //删除特定字符，多字符用.连接
-                hh = Dot2(oname.slice(0, oname.length - 2)).split(".") //符号.的特殊处理
-                for (j = 0; j < hh.length; j++) {
-                    var nn = escapeRegExp(ToDot(hh[j]))
-                    var del = new RegExp(nn, "gm");
-                    name = name.replace(del, "")
-                }
-            } else if (oname == "" && nname == "") { //仅有@时，删除@符号
-                name = name.replace(/@/g, "")
-            } else {
-                name = name
-            }
-            nserver = hd + "tag=" + name + tail
-        }
-      return nserver
-    } else {
-      return server
+// 只编译一次重命名操作，仍按参数顺序逐项应用。
+function CompileRename(parameters) {
+  var operations = parameters.map(parameter => {
+    var [from, to] = parameter.split("@")
+    if (from) from = decodeURIComponent(from)
+    if (to) to = decodeURIComponent(to)
+    if (from && to) {
+      var pattern = new RegExp(escapeRegExp(from), "gm")
+      return name => name.replace(pattern, to)
     }
+    if (from && to === "") return name => from + ((Pemoji == 1 || Pemoji == 2) && Prname ? emoji_del(name) : name.trim())
+    if (!from && to) return name => name.trim() + to
+    if (from && from.includes("☠️")) {
+      var deletions = Dot2(from.slice(0, -2)).split(".").map(part => new RegExp(escapeRegExp(ToDot(part)), "gm"))
+      return name => deletions.reduce((text, pattern) => text.replace(pattern, ""), name)
+    }
+    if (from === "" && to === "") return name => name.replace(/@/g, "")
+    return name => name
+  })
+  return row => {
+    var [head, name] = NodeTagParts(row)
+    name = name.trim()
+    for (var apply of operations) name = apply(name)
+    return head + name
+  }
 }
 
 function RenameScript(servers, script) {
@@ -5940,8 +6018,8 @@ function emoji_handle(servers, Pemoji) {
 
     for (var i = 0; i < ser0.length; i++) {
         if (ser0[i].indexOf("tag=") != -1) {
-            var oname = ser0[i].split("tag=")[1].trim();
-            var hd = ser0[i].split("tag=")[0];
+            var [hd, oname] = NodeTagParts(ser0[i])
+            oname = oname.trim()
             var nname = oname;//emoji_del(oname);
             // Code: https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2, Emoji: https://emojipedia.org/flags/
             if (Pemoji == 1) {
@@ -5951,7 +6029,7 @@ function emoji_handle(servers, Pemoji) {
             } else if (Pemoji == -1) {
                 nname = emoji_del(oname);
             }
-            var nserver = hd + "tag=" + nname.replace("  ", " ").trim()
+            var nserver = hd + nname.replace("  ", " ").trim()
             nlist.push(nserver)
         }
     }
@@ -6642,6 +6720,152 @@ function ClashProviderNodes(providers, urlGroups) {
   return nodes
 }
 
+// sing-box / Xray 只读取已声明的出站，不执行路由、选择器或链式拨号。
+function ReadOutboundJSON(text) {
+  if (!/^\s*\{/.test(text) || !/"outbounds"\s*:/.test(text)) return
+  var parsed
+  try { parsed = JSON.parse(text) } catch (err) { return }
+  if (!Array.isArray(parsed.outbounds) || parsed.proxies || parsed.servers) return
+  if (!parsed.outbounds.some(item => item && (typeof item.type == "string" || typeof item.protocol == "string"))) return
+  return parsed.outbounds
+}
+
+function OutboundEndpoint(record, peer, user, xray) {
+  if (!peer || !user || typeof user != "object" || Array.isArray(user)) NodeInvalid("出站用户字段无效")
+  var protocol = xray ? record.protocol : record.type
+  var type = protocol == "shadowsocks" ? "ss" : protocol == "socks" ? "socks5" : protocol
+  if (!["ss", "vmess", "vless", "trojan", "anytls", "http", "socks5", "hysteria2"].includes(type)) {
+    NodeInvalid(unsupportedProtocolMessage)
+  }
+  if (record.detour || record.proxySettings?.tag || record.streamSettings?.sockopt?.dialerProxy ||
+      record.plugin || peer.plugin || record.multiplex?.enabled || record.mux?.enabled) {
+    NodeInvalid("无法保留出站的代理链、插件或多路复用")
+  }
+  if (type == "vless" && !(version >= 821)) NodeInvalid("需要 Quantumult X build 821+")
+  if (type == "socks5" && record.version && !/^5$/.test(record.version)) NodeInvalid("仅支持 SOCKS5")
+  var stream = xray ? record.streamSettings || {} : {}
+  var security = stream.security || "none"
+  if (typeof stream != "object" || Array.isArray(stream) ||
+      [record.transport, record.tls].some(value => value != null && (typeof value != "object" || Array.isArray(value))))
+    NodeInvalid("出站传输或 TLS 字段无效")
+  var reality = xray ? security == "reality" && stream.realitySettings : record.tls?.reality?.enabled && record.tls.reality
+  var tls = xray ? reality || stream.tlsSettings || {} : record.tls || {}
+  var implicit = ["trojan", "anytls", "hysteria2"].includes(type)
+  var enabled = xray ? security != "none" || implicit && stream.security == null : NodeBool(tls.enabled, implicit)
+  if (typeof tls != "object" || Array.isArray(tls) || (implicit || reality) && !enabled || !["none","tls","reality"].includes(security) ||
+      security == "reality" && !reality || reality && !["vless","vmess","trojan"].includes(type) ||
+      enabled && type == "ss" || tls.disable_sni || tls.ech?.enabled || tls.certificate?.length || tls.certificate_path ||
+      tls.client_certificate?.length || tls.client_certificate_path || tls.certificate_public_key_sha256?.length ||
+      tls.pinnedPeerCertificateChainSha256?.length || tls.pinnedPeerCertificatePublicKeySha256?.length ||
+      tls.pinnedPeerCertificateSha256?.length || tls.certificates?.length || tls.verifyPeerCertByName) {
+    NodeInvalid("无法等价保留出站 TLS 或证书设置")
+  }
+  var network = xray ? stream.network || "tcp" : record.transport?.type || "tcp"
+  if (network == "raw") network = "tcp"
+  if (network != "tcp" && (network != "ws" || !["vmess", "vless", "trojan"].includes(type))) {
+    NodeInvalid("当前目标格式无法保留出站传输方式")
+  }
+  var raw = stream.rawSettings || stream.tcpSettings
+  if (raw?.header?.type && raw.header.type != "none" || stream.finalmask || record.realm?.enabled) {
+    NodeInvalid("无法保留出站伪装设置")
+  }
+  var server = xray ? peer.address : record.server
+  var port = xray ? peer.port : record.server_port
+  var node = {type, server, port, name: record.tag || server, tls: enabled, network,
+    tfo: xray ? stream.sockopt?.tcpFastOpen : record.tcp_fast_open}
+  if (enabled) {
+    node.sni = node.servername = xray ? tls.serverName : tls.server_name
+    node["skip-cert-verify"] = xray ? tls.allowInsecure : tls.insecure
+    if (tls.alpn?.length) node.alpn = tls.alpn
+    if (reality) node["reality-opts"] = {
+      "public-key": xray ? reality.publicKey || reality.password : reality.public_key,
+      "short-id": xray ? reality.shortId : reality.short_id
+    }
+  }
+  if (network == "ws") {
+    var ws = xray ? stream.wsSettings || {} : record.transport
+    var headers = ws.headers ?? {}
+    if (ws.host) {
+      var existing = headers.Host || headers.host
+      if (existing && existing != ws.host) NodeInvalid("WebSocket Host 设置冲突")
+      if (!existing) headers = {...headers, Host: ws.host}
+    }
+    node["ws-opts"] = {path: ws.path, headers, "max-early-data": ws.max_early_data}
+  }
+  if (type == "vless" || type == "vmess") {
+    node.uuid = xray ? user.id : record.uuid
+    if (type == "vless") {
+      node.flow = user.flow
+      node.encryption = user.encryption
+    } else {
+      node.cipher = user.security || "auto"
+      node.alterId = xray ? user.alterId : record.alter_id
+    }
+  } else {
+    node.password = xray ? user.pass ?? user.password : record.password
+    if (type == "ss") node.cipher = peer.method
+    if (type == "http" || type == "socks5") {
+      node.username = xray ? user.user ?? user.username : record.username
+      if ([node.username, node.password].some(value => value != null && value !== "" &&
+          (typeof value != "string" || !LegacyNodeValue(value)))) NodeInvalid("代理认证字段无效")
+      if (record.path || record.headers && Object.keys(record.headers).length) NodeInvalid("无法保留 HTTP 代理路径或请求头")
+    }
+    if (type == "hysteria2") {
+      node.obfs = record.obfs?.type
+      node["obfs-password"] = record.obfs?.password
+      if (record.server_ports?.length) {
+        node.ports = String(record.server_ports).replace(/:/g, "-")
+        if (record.hop_interval) node["hop-interval"] = String(record.hop_interval).replace(/s$/, "")
+      }
+      if (record.down_mbps) node.down = record.down_mbps
+    }
+  }
+  if (typeof node.name != "string" || !LegacyNodeValue(ClashNameFix(node.name))) {
+    node.name = String(node.name || server).replace(/[,\x00-\x1f\x7f\u0085\u2028\u2029]/g, " ").replace(/\\/g, "")
+  }
+  if (!xray && record.network != null) {
+    var nets = Array.isArray(record.network) ? record.network : [record.network]
+    if (nets.includes("udp") && !nets.includes("tcp")) NodeInvalid("无法保留仅 UDP 的出站限制")
+    if (nets.includes("tcp")) node.udp = nets.includes("udp")
+  }
+  return node
+}
+
+function OutboundRows(records) {
+  var nodes = [], origins = []
+  var formats = new Set()
+  for (var record of records) {
+    var xray = typeof record?.protocol == "string"
+    var type = xray ? record.protocol : record?.type
+    if (["direct","block","dns","selector","urltest","freedom","blackhole","loopback"].includes(type)) continue
+    var source = {format: xray ? "Xray JSON" : "sing-box JSON", raw: JSON.stringify(record)}
+    if (typeof type != "string") {
+      NodeSkip("", "出站节点缺少协议", true, source)
+      continue
+    }
+    formats.add(source.format)
+    var settings = xray ? record.settings : record
+    var peers = xray ? settings?.vnext ?? settings?.servers ?? [settings] : [record]
+    if (!Array.isArray(peers) || !peers.length) {
+      NodeSkip(type, "出站服务器列表无效", true, source)
+      continue
+    }
+    for (var peer of peers) {
+      var users = xray && peer?.users != null && peer.users.length !== 0 ? peer.users : [peer]
+      if (!Array.isArray(users)) { NodeSkip(type, "出站用户列表无效", true, source); continue }
+      for (var user of users) {
+        try {
+          nodes.push(OutboundEndpoint(record, peer, user, xray))
+          origins.push({...source})
+        } catch (err) { NodeSkip(type, err.nodeReason || "出站节点字段无效", true, source) }
+      }
+    }
+  }
+  outboundFormat = [...formats].join(" / ") || "outbounds JSON"
+  if (!nodes.length && !PNS) nodeIssues.push("配置中没有独立代理出站。")
+  return ClashNodeRows(nodes, preparedNodeSources, origins)
+}
+
 function Clash2QX(cnt, sourceText = cnt, sources = [], flowKeys) {
   var config
   var records
@@ -6674,12 +6898,15 @@ function Clash2QX(cnt, sourceText = cnt, sources = [], flowKeys) {
   if (providers || urlGroups.length) bb = bb.concat(ClashProviderNodes(providers, urlGroups))
   nodeCounts.emptyList = bb.length == 0 && !invalidProxies
   records ||= ClashSourceRecords(sourceText, sourceText != cnt, flowKeys)
+  return ClashNodeRows(bb, sources, null, records, directCount)
+}
+
+function ClashNodeRows(bb, sources, origins, records, directCount) {
   var nodelist=[]
   for (var i = 0; i < bb.length; i++) {
     var typecc = ""
-    var exact = records.length == directCount && i < directCount
-    var raw = exact ? records[i] : JSON.stringify(bb[i])
-    var source = {format: "Clash", raw, fields: !exact}
+    var exact = !origins && records.length == directCount && i < directCount
+    var source = origins ? origins[i] : {format: "Clash", raw: exact ? records[i] : JSON.stringify(bb[i]), fields: !exact}
     try {
       var node = bb[i]
       typecc = node && node.type
@@ -6881,6 +7108,7 @@ function ClashUDP(node) {
 
 //Clash ss type server
 function CSS2QX(cnt) {
+  var tag, ipt, pwd, mtd, udp, uot, tfo, obfs, ohost, ouri, cert, node
   tag = "tag="+ClashNameFix(cnt.name)
   ipt = cnt.server+":"+cnt.port
   pwd = "password=" + cnt.password
@@ -6904,6 +7132,7 @@ function CSS2QX(cnt) {
 
 //Clash ssr type server
 function CSSR2QX(cnt) {
+  var tag, ipt, pwd, mtd, udp, tfo, prot, ohost, ppara, obfs, node
   tag = "tag="+ClashNameFix(cnt.name)
   ipt = cnt.server+":"+cnt.port
   pwd = "password=" + cnt.password
@@ -6936,6 +7165,7 @@ function CSSR2QX(cnt) {
 
 //Clash vmess type server
 function CV2QX(cnt) {
+  var tag, ipt, pwd, mtd, udp, tfo, obfs, ohost, ouri, cert, caead, node
   var transport = cnt.network == "ws" ? ClashWebSocket(cnt) : cnt.network == "http" ? ClashHTTPTransport(cnt) : {}
   var reality = ClashReality(cnt, "Clash", transport.host)
   var cipher = !cnt.cipher || cnt.cipher == "auto" ? "aes-128-gcm" : cnt.cipher
@@ -6977,6 +7207,7 @@ function CV2QX(cnt) {
 
 //Clash Trojan
 function CT2QX(cnt) {
+  var tag, ipt, pwd, otls, opath, ohost, cert, tls13, udp, tfo, node
   tag = "tag="+ClashNameFix(cnt.name)
   ipt = cnt.server+":"+cnt.port
   pwd = "password=" + cnt.password
@@ -7004,6 +7235,7 @@ function CT2QX(cnt) {
 // Clash Anytls 2026-04-15
 
 function CTLS2QX(cnt) {
+  var tag, ipt, pwd, otls, opath, ohost, cert, pudp, node
   tag = "tag="+ClashNameFix(cnt.name)
   ipt = cnt.server+":"+cnt.port
   pwd = "password=" + cnt.password
@@ -7020,6 +7252,7 @@ function CTLS2QX(cnt) {
 
 // Clash http
 function CH2QX(cnt){
+  var tag, ipt, uname, pwd, tls, cert, node
     tag = "tag="+ClashNameFix(cnt.name)
     ipt = cnt.server+":"+cnt.port
     uname = cnt.username ? "username=" + cnt.username : ""
@@ -7034,6 +7267,7 @@ function CH2QX(cnt){
 
 // Clash socks5
 function CS52QX(cnt){
+  var tag, ipt, uname, pwd, tls, cert, node
     tag = "tag="+ClashNameFix(cnt.name)
     ipt = cnt.server+":"+cnt.port
     uname = cnt.username ? "username=" + cnt.username : ""
@@ -7048,6 +7282,7 @@ function CS52QX(cnt){
 
 // clash vless type ,2026-01-07
 function CVL2QX(cnt){
+  var tag, ipt, pwd, mtd, udp, tfo, obfs, vfl, ohost, puri, cert, node
   var transport = cnt.network == "ws" ? ClashWebSocket(cnt) : {}
   var reality = ClashReality(cnt, "Clash", transport.host)
   if (cnt.flow && (cnt.flow != "xtls-rprx-vision" || !cnt.tls || (cnt.network || "tcp") != "tcp")) {
@@ -7084,27 +7319,13 @@ function CVL2QX(cnt){
 }
 
 // UDP/TFO 参数 (强制 surge/quanx 类型转换)
-function XUDP(cnt,pudp) {
-  var udp = pudp != -1 && /^(shadowsocks|trojan|vmess|vless|anytls)/.test(cnt.trim()) ? "udp-relay=true, " : "udp-relay=false, "
-  if(cnt.indexOf("udp-relay") != -1){
-    var cnt0 = cnt.replace(RegExp("udp\-relay.*?\,", "gmi"), udp)
-  }else{
-    var cnt0 = cnt.replace(new RegExp("tag.*?\=", "gmi"), udp+"tag=")
-  }
-  //console.log("UDP-Handle","",cnt0)
-  return cnt0
+function XUDP(cnt, pudp) {
+  return SetNodeField(cnt, "udp-relay", pudp != -1 && /^(shadowsocks|trojan|vmess|vless|anytls)/.test(cnt.trim()))
 }
 
-function XTFO(cnt,ptfo) {
-    var tfo = ptfo == 1? "fast-open=true, " : "fast-open=false, "
-    if(cnt.indexOf("fast-open") != -1){
-        var cnt0 = cnt.replace(RegExp("fast\-open.*?\,", "gmi"), tfo)
-    }else{
-        var cnt0 = cnt.replace(RegExp("tag.*?\=", "gmi"), tfo+"tag=")
-    }
-    return cnt0
+function XTFO(cnt, ptfo) {
+  return SetNodeField(cnt, "fast-open", ptfo == 1)
 }
-
 
 // udp-over-tcp=true  开启
 function UOT(cnt) {
