@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-16 15:10⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-23 19:04⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -1443,6 +1443,15 @@ function TailscaleSetup() {
   return FailResource("未导入节点。Tailscale 需单独设置。" + hint)
 }
 
+// 只在筛选和重命名前判断整份订阅。信息条目可能复用可连接的线路，不删除。
+function IsSubscriptionInfoNode(row) {
+  var name = NodeTagParts(row)[1].trim().replace(/^[^\p{L}\p{N}]+/u, "")
+  return /^(?:电报群|電報群|防失联页|防失聯頁|TG群|Telegram\s*(?:群|Group))\s*[:：|｜-]?\s*(?:https?:\/\/|t\.me\/|@)\S+/i.test(name) ||
+    /^(?:剩余流量|剩餘流量|流量剩余|流量剩餘)\s*[:：]?\s*\d+(?:\.\d+)?\s*[KMGT]?i?B\b/i.test(name) ||
+    /^(?:到期时间|到期時間|过期时间|過期時間|有效期至|套餐到期)\s*[:：]?\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(name) ||
+    /^(?:距离下次重置|距離下次重置|流量重置|重置剩余)\s*[:：]?\s*\d+\s*天/.test(name)
+}
+
 function RequestNodeUARetry(body) {
   if (!autoRetryEligible || body === undefined) return false
   if (body && (/^\[\s*\]$/.test(body) || body.split("\n").every(IsRuleMetadata))) return false
@@ -1614,6 +1623,8 @@ function ResourceParse(body, routingRules) {
     var converted = nodes.length
     if (hasTailscale && !converted && !PNS && !nodeIssues.length && !clashProviderEntries.size &&
         !loonRemote?.count && !loonRemote?.skipped) return TailscaleSetup()
+    if (autoRetryEligible && converted && !hasTailscale && !clashProviderEntries.size && !loonRemote?.count &&
+        !loonRemote?.skipped && nodes.every(IsSubscriptionInfoNode) && RequestNodeUARetry(body)) return ""
     if (!hasTailscale && !converted && !PNS && !nodeCounts.emptyList && !clashProviderEntries.size && !loonRemote?.count &&
         RequestNodeUARetry(body)) return ""
     if (nodes.length && (Pin0 || Pout0)) {
@@ -4866,7 +4877,7 @@ function HY2Clash(node) {
       (node.alpn && String(node.alpn) != "h3")) NodeInvalid("当前目标格式无法等价保留 Clash 连接参数")
   var skipVerify = NodeBool(node["skip-cert-verify"], false)
   return {
-    host: node.server, port: node.port, auth: node.password, name: node.name, sni: node.sni,
+    host: node.server, port: node.port, auth: node.password ?? node.auth, name: node.name, sni: node.sni,
     verification: NodeVerifyName(node["name-cert-verify"]) || (skipVerify ? "false" : "true"),
     certPin: node.fingerprint, clashFingerprint: !!node.fingerprint, udp: node.udp, obfs: node.obfs,
     key: node.obfs ? node["obfs-password"] : undefined,
