@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-24 10:27⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-26 06:38⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -1258,6 +1258,11 @@ function Parser() {
         [action ? "点按通知，在资源添加页确认原始链接。" : "请复制资源的原始链接后手动添加。"], "", action)
       return ""
     }
+    // 只整理独立段标题，不改写正则、脚本正文或策略名。
+    if ((typeQ == "filter" || typeQ == "rewrite") && content0.includes("[")) {
+      content0 = content0.replace(/^[ \t]*\[[ \t]*([a-z][\w -]*?)[ \t]*\][ \t]*(?:(?:[#;]|\/\/)[^\r\n]*)?\r?$/gim,
+        (_, name) => "[" + name.replace(/ +/g, " ") + "]")
+    }
     content0 = SeparateTailscaleSection(content0)
     var body = content0.trim()
     if (/tailscale/i.test(body) && (!nodeTarget || PProfile != 0 || Pdst || /^[ \t]*\[remote rule\]/im.test(body))) ReadTailPolicies(body)
@@ -1590,14 +1595,9 @@ function ResourceParse(body, routingRules) {
   } else if (type0 == "Rule") {
     flag = 3
     var sourceRows = routingRules ? V2rayNRuleRows(routingRules, ruleReport) :
-      clashRouting ? ClashRoutingRows(clashRouting, ruleReport) : hostsRows || FilterResourceRows(content0)
+      clashRouting ? ClashRoutingRows(clashRouting, ruleReport) : hostsRows || FilterResourceRows(content0, ruleReport)
     if (!clashRouting && (tailBuiltin || tailPolicies.size)) sourceRows = sourceRows.map(row => TailRuleSet(row, ruleReport) ? null : row)
     if (typec == "filter-shadowrocket") sourceRows = ShadowrocketRuleSets(sourceRows, ruleReport)
-    var sourceName = link0.split(/[?#]/, 1)[0].replace(/^https?:\/\/[^/]+/i, "").split("/").pop()
-    if (!routingRules && (typec == "filter-loon" || IsLoonPlugin() || /\.lsr(?:[?#]|$)/i.test(link0) ||
-        !/\.[a-z0-9]+$/i.test(sourceName) && /^[ \t]*(?:\{#[^\n]*?#\}[ \t]*)?OR[ \t]*,/im.test(content0))) {
-      sourceRows = sourceRows.flatMap(row => row && LoonDomainOR(row) || [row])
-    }
     total = Rule_Handle(sourceRows, Pout0, Pin0, ruleReport)
     if (Preg || Pregout) {
       var active = total.filter(row => !RuleNoteBody(row).startsWith("-")).length
@@ -2144,18 +2144,22 @@ function Type_Check(subs) {
     const ProfileCheck = (item) => subs.indexOf(item) != -1; //是否为quanx配置文件
     var subsn = subs.split("\n")
     function hasRewriteAction() {
-      if (typeQ == "rewrite" && subsn.some(row => NativeRewriteSpacing(row) != row)) return true
+      if (typeQ == "rewrite" && (rewriteProfileSection.test(subs) ||
+          subsn.some(row => /\bscript[-_]path\s*=/i.test(row) || NativeRewriteSpacing(row) != row || /^["']?\^?https?/i.test(row.trim()) && ShortReject(row)))) return true
       if (!RewriteK.some(RewriteCheck)) return false
       return !nodeTarget || subsn.some(row => !NodeNameHasRewriteToken(row) && RewriteK.some(token => row.includes(token)))
     }
-    var rewriteRegex = typeQ == "rewrite" && subsn.some(row => ruleRegexLine.test(row.trim()))
+    var rewriteRegex = typeQ == "rewrite" && subsn.some(row => ruleRegexLine.test(RuleAlias(row.trim())))
+    // 支持混合分流的版本可直接接收独立规则片段，避免由文件扩展名决定转换结果。
+    var mixedRules = typeQ == "rewrite" && Pmix && !typeU && subsn.some(row => IsMixedRule(RuleAlias(row.trim()))) &&
+      subsn.every(row => IsRuleMetadata(row) || /^[a-z][\w-]*\s*,/i.test(row.trim()))
     var surgeResponseBody = (typeQ == "rewrite" || typeQ == "unsupported") &&
       (/^[ \t]*\[body rewrite\][ \t]*\r?$/im.test(subs) ||
         BeginsSurgeResponseBody(RuleNoteBody(subsn.find(row => !IsRuleMetadata(row)) || "").trim()))
     var loonSection = /^[ \t]*\[rewrite\][ \t]*\r?$/im.test(subs) ? "[rewrite]" : ""
     var loonRewrite = (typeQ == "rewrite" || typeQ == "unsupported") &&
       subsn.some(row => LoonRewriteKind(RuleNoteBody(row).trim(), loonSection))
-    var standaloneFinal = /^final[ \t]*,[^,\r\n]+$/i.test(subs.trim())
+    var standaloneFinal = /^(?:final|match)[ \t]*,[^,\r\n]+$/i.test(subs.trim())
     var allowNodeExtensions = ["server", "uri", "unsupported"].indexOf(String(typeQ).toLowerCase()) != -1
     if ((typeQ == "filter" || Pdst == "filter") && (!typeU || ["rule", "X", "clash"].includes(typeU))) {
       if ((clashRouting = ClashRoutingDocument(content0))) { typec = "filter-clash"; return "Rule" }
@@ -2220,8 +2224,8 @@ function Type_Check(subs) {
           throw err
         }
       }
-    } else if ( (((ModuleK.some(RewriteCheck) || subsn.some(IsMapLocalInline) || rewriteRegex || loonRewrite || surgeResponseBody || Pdst === "rewrite") && (Pdst !== "filter") && subs.indexOf("[Proxy]") == -1) || typeU == "module") && typeU != "nodes" && typeU != "rule" && typeQ !="filter") { // 模块、插件与混合重写
-      typec="rewrite"
+    } else if ( (((ModuleK.some(RewriteCheck) || subsn.some(IsMapLocalInline) || rewriteRegex || mixedRules || loonRewrite || surgeResponseBody || Pdst === "rewrite") && (Pdst !== "filter") && subs.indexOf("[Proxy]") == -1) || typeU == "module") && typeU != "nodes" && typeU != "rule" && typeQ !="filter") { // 模块、插件与混合重写
+      typec = mixedRules ? "rewrite-rules" : "rewrite"
       type = (typeQ == "unsupported" || typeQ =="rewrite")? "sgmodule" : "wrong-field"
     } else if ((/(?:^|\n)hostname\s*=/i.test(subi) || hasRewriteAction() || JsonJQK.some(JsonJQCheck) ||
         subsn.some(row => /^["']?\^?https?/i.test(row.trim()) && (ShadowrocketReject(row) || ShadowrocketRedirect(row)))) &&
@@ -3085,6 +3089,8 @@ function ShadowrocketReject(row) {
 }
 
 function ShadowrocketRedirect(row) {
+  // 部分来源将状态码放在目标之前。HTTP(S) 仍走 Loon 的大小写处理。
+  row = row.replace(/^(\S+)[ \t]+(30[27])[ \t]+(?!https?:\/\/)([a-z][\w+.-]*:\/\/\S+)/i, "$1 - $2 $3")
   var match = /^("(?:\\.|[^"\\])+"|'(?:\\.|[^'\\])+'|\S+)[ \t]+(?:-[ \t]+(30[27])[ \t]+(\S+)|(\S+)[ \t]+(30[27]|header))(?:[ \t]+(?:#|;|\/\/).*)?$/i.exec(row.trim())
   if (!match || /^[a-z][\w-]*,/i.test(match[1])) return
   var target = match[3] || match[4]
@@ -3151,7 +3157,6 @@ function LoonRewrite2QX(row, kind) {
   }
   if (kind == "reject") {
     var [pattern, action] = row.split(/\s+/)
-    if (action.toLowerCase() == "reject") NodeInvalid("Loon reject 会关闭连接，无法等价转换")
     return LoonRewritePattern(pattern, true) + " url " + action.toLowerCase()
   }
   if (kind == "script") {
@@ -3243,6 +3248,7 @@ function SurgeResponseBody2QX(row, note, report, original) {
 
 function SurgeScriptOptions(text) {
   var options = Object.create(null)
+  text = text.replace(/,[ \t]*$/, "")
   var field = /[ \t]*([a-z][\w-]*)[ \t]*=[ \t]*/iy
   var separator = /,[ \t]*[a-z][\w-]*[ \t]*=/iy
   for (var cursor = 0; cursor < text.length;) {
@@ -3250,7 +3256,8 @@ function SurgeScriptOptions(text) {
     var match = field.exec(text)
     if (!match) NodeInvalid("Surge 脚本参数无效")
     var key = match[1].toLowerCase()
-    if (key in options) NodeInvalid("Surge 脚本参数重复")
+    if (key == "script_path" || key == "requires_body") key = key.replace("_", "-")
+    var previous = options[key]
     var start = field.lastIndex
     var quoted = /^("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')(?=[ \t]*(?:,|$))/.exec(text.slice(start))
     if (quoted) {
@@ -3276,13 +3283,17 @@ function SurgeScriptOptions(text) {
       if (groups || inClass) NodeInvalid("Surge 脚本的 URL 正则括号未闭合")
       options[key] = text.slice(start, cursor).trim()
     }
+    if (previous && previous !== options[key] && !IgnoreScriptRuntimeOption(key)) {
+      if (!options[key] || /^(?:enabled?|requires-body)$/.test(key) && NodeBool(options[key]) == NodeBool(previous)) options[key] = previous
+      else NodeInvalid("Surge 脚本参数重复且值不同")
+    }
     cursor++
   }
   return options
 }
 
 function SurgeHTTPScript(row, original, note, report) {
-  if (!/script-path[ \t]*=/i.test(row)) return
+  if (!/script[-_]path[ \t]*=/i.test(row)) return
   var named = /^[^=\r\n]+=[ \t]*(?=[a-z][\w-]*[ \t]*=)(.*)$/i.exec(row)
   var legacy = /^(http-(?:request|response))[ \t]+("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)[ \t]+(.+)$/i.exec(row)
   if (!legacy && (!named || !/(?:^|,)[ \t]*type[ \t]*=[ \t]*["']?http-(?:request|response)\b/i.test(named[1]))) return
@@ -3613,7 +3624,21 @@ function V2rayNRuleRows(rules, report) {
 }
 
 //分流规则转换及过滤(in&out)，可用于 surge 及 quanx 的 rule-list
-function FilterResourceRows(text) {
+function FilterResourceRows(text, report) {
+  // JSON 规则数组和 payload 复用逐行转换，不把嵌套对象或换行文本拼成新规则。
+  if (/^\s*\[\s*"/.test(text) || /^\s*\{/.test(text) && /"payload"\s*:/.test(text)) {
+    try {
+      var data = JSON.parse(text)
+      var list = Array.isArray(data) ? data : data.payload
+      if (Array.isArray(list) && list.some(item => typeof item == "string")) {
+        return list.map(item => {
+          if (typeof item == "string" && !/[\r\n]/.test(item)) return item
+          report.failures.push({rule: JSON.stringify(item), reason: "列表条目缺少单行规则"})
+          return null
+        })
+      }
+    } catch (err) {} // 按普通文本继续
+  }
   // 普通逐行规则不需要 YAML 解析。只展开明确的 payload 数组，不拆分规则内部的逗号。
   if (/^(?:[ \t]*(?:#[^\r\n]*)?\r?\n)*[ \t]*payload:[ \t]*/.test(text) &&
       (/^[ \t]*payload:[ \t]*\[/m.test(text) || /^[ \t]*-[ \t]+['"][^,\r\n]+,/m.test(text))) {
@@ -3639,8 +3664,17 @@ function Rule_Handle(subs, Pout, Pin, report) {
     var raw = subs[i].replace(/\r$/, "")
     var row = subs[i].trim().replace(/^\s*-\s/g, "").trim()
     if (IsRuleMetadata(row)) continue
+    // 某些 classical 列表逐行引用完整规则，单独引用的域名仍按列表语义处理。
+    if (row[0] == '"' || row[0] == "'") {
+      row = row.replace(/^(['"])([a-z][\w-]*\s*,.*?)\1\s*(?:#.*)?$/i, "$2")
+    }
+    var children = /^OR\s*,/i.test(RuleNoteBody(row)) && SimpleRuleOR(row)
+    if (children) for (var child of children) addRule(child, raw)
+    else addRule(row, raw)
+  }
+  function addRule(row, raw) {
     var converted = Rule_Policy(row, report, raw, typec == "filter-domain-set")
-    if (!converted) continue
+    if (!converted) return
     var body = RuleNoteBody(converted)
     var original = typec == "filter-list" ? body : RuleNoteBody(row)
     var excluded = hasExclude && Pout.some(term => original.includes(term))
@@ -3708,14 +3742,19 @@ function ShadowrocketRuleSets(rows, report, originals) {
 }
 
 // 同策略的域名 OR 可按原顺序展开。遇到附加条件时保留原规则交给现有拒转逻辑。
-function LoonDomainOR(row) {
+function SimpleRuleOR(row) {
   var parts = RuleNoteSplit(row.trim())
   var group = /^OR\s*,\s*\(\s*(\([^()]+\)(?:\s*,\s*\([^()]+\))+)\s*\)\s*(?:,\s*([^,()]+))?$/i.exec(parts.body)
   if (!group || group[2] && !ValidPolicy(group[2])) return
-  var children = [...group[1].matchAll(/\(([^()]+)\)/g)].map(child => SplitRuleFields(child[1]))
-  if (!children.every(fields => fields && fields.length == 2 &&
-      /^(?:DOMAIN|DOMAIN-SUFFIX|DOMAIN-KEYWORD)$/i.test(fields[0]) &&
-      IsRuleHostname(UnquoteRuleField(fields[1])) && !/[*?]/.test(fields[1]))) return
+  var children = [...group[1].matchAll(/\(([^()]+)\)/g)].map(child => SplitRuleFields(RuleAlias(child[1].trim())))
+  // 一层 OR 的每个分支都能表示才按原序展开。任一子项不支持时保留整组失败语义。
+  if (!children.every(fields => {
+    if (!fields || fields.length != 2) return false
+    var value = UnquoteRuleField(fields[1])
+    if (/^(?:ip-cidr6?|ip6-cidr)$/i.test(fields[0])) return !!RuleCIDR(value)
+    return /^(?:domain|host)(?:-(?:suffix|keyword))?$/i.test(fields[0]) &&
+      IsRuleHostname(value) && !/[*?]/.test(value)
+  })) return
   return children.map(fields => RuleNoteJoin(parts.note, fields.join(", ") + (group[2] ? ", " + group[2].trim() : "")))
 }
 
@@ -3738,7 +3777,7 @@ function SplitRuleFields(row) {
       // 正则字符类和量词内的逗号属于匹配表达式。
       var atom = (char == "[" ? /^\[(?:\\.|[^\]\\])*\]/ : /^\{\d+,\d*\}/).exec(row.slice(i))
       if (atom) i += atom[0].length - 1
-    } else if ((char == "#" || row.startsWith("//", i)) && (i == start || /\s/.test(row[i - 1]))) {
+    } else if ((char == "#" || char == ";" && !regex && i > start || row.startsWith("//", i)) && (i == start || /\s/.test(row[i - 1]))) {
       end = i
     }
   }
@@ -3780,9 +3819,19 @@ function DomainRegexRejectPattern(pattern) {
   return "^https?://(?i:" + prefix + "(?:" + hostPattern + ")" + suffix + ")(?::[0-9]+)?(?:[/?#]|$)"
 }
 
+function IsMixedRule(row) {
+  return /^(?:(?:host|domain)(?:-[\w-]+)?|ip-cidr6?|ip6-cidr|ip-asn|geoip|user-agent|process-name|process-path|dest-port|src-port|dst-port|src-ip-cidr|rule-set|final)\s*,\s*\S/i.test(row) ||
+    /^(?:AND|OR|NOT)\s*,\s*\(/i.test(row)
+}
+
+function RuleAlias(row) {
+  if (!/^(?:match|(?:domain|host|ip6?|url|user)_)/i.test(row)) return row
+  return row.replace(/^(match|(?:domain|host|ip6?|url|user)_[a-z0-9]+)(?=\s*,)/i,
+    kind => /^match$/i.test(kind) ? "final" : kind.replace("_", "-"))
+}
+
 function Rule_Policy(content, report, raw = content, exactDomain = false) {
-  if (/^(?:match|(?:domain|host|ip6?|url)_|\{#)/i.test(content)) content = RuleNoteMap(content, row => row.replace(/^(match|(?:domain|host|ip6?|url)_[a-z0-9]+)(?=\s*,)/i,
-    kind => /^match$/i.test(kind) ? "final" : kind.replace("_", "-")))
+  content = content.startsWith("{#") ? RuleNoteMap(content, RuleAlias) : RuleAlias(content)
   var final = /^final\s*,/i.test(RuleNoteBody(content))
   if (final && report.missingCondition) {
     report.failures.push({rule: raw, reason: "前置条件未导入，未保留后续兜底策略", compatibility: true})
@@ -3813,7 +3862,8 @@ function ConvertRule(content, report, raw, exactDomain) {
     return listRule ? RuleNoteJoin(parts.note, listRule) : skip("无法识别为分流规则、域名或 IP 地址")
   }
 
-  var kind = fields[0]
+  while (fields.length > 2 && !fields[fields.length - 1]) fields.pop()
+  var kind = UnquoteRuleField(fields[0])
   var match = UnquoteRuleField(fields[1])
   if (/^process-name$/i.test(kind) && match) {
     report.failures.push({rule: raw, reason: "PROCESS-NAME 暂无可靠的 Quantumult X 转换", compatibility: true})
@@ -3829,7 +3879,7 @@ function ConvertRule(content, report, raw, exactDomain) {
     return skip("当前解析器没有此分流类型的可靠转换", true)
   }
   var modifier = /^(?:no-resolve|pre-matching|extended-matching|extend-matching|extend-matchig)$/i
-  var tail = fields.slice(2).filter(part => !modifier.test(part))
+  var tail = fields.slice(2).filter(part => !modifier.test(UnquoteRuleField(part).replace(/_/g, "-")))
   // URL-REGEX 单独作为重写规则集时沿用既有的缺省拒绝动作。
   var policy = tail.length ? UnquoteRuleField(tail[0]) : IsLoonPlugin() ? "DIRECT" :
     urlRegex && flag == 2 ? "REJECT" : "Shawn"
@@ -3864,7 +3914,10 @@ function ConvertRule(content, report, raw, exactDomain) {
     match = cidr.value
   }
   if (/^host(?:-suffix)?$/i.test(kind)) match = match.replace(/^([^:\s]+):\d+$/, "$1")
-  if (/^host-suffix$/i.test(kind)) match = match.replace(/^\./, "")
+  if (/^host-suffix$/i.test(kind)) {
+    match = match.replace(/^\+?\./, "")
+    if (!match) return skip("分流缺少匹配内容或有效策略")
+  }
   return RuleNoteJoin(parts.note, [kind, match, Ppolicy || NormalizeRulePolicy(policy)].concat(options).join(", "))
 }
 
@@ -4705,8 +4758,46 @@ function ClashRoutingDocument(text) {
     var relevant = sections.filter(part => /^["']?(?:rules|rule-providers)["']?[ \t]*:/.test(part)).join("\n")
     if (!relevant) return
     var yaml = new YAML()
-    config = yaml.parse(relevant)
-    if (yaml.errors.length) NodeInvalid("Clash 分流配置结构无效，请检查 rules 和 rule-providers")
+    try { config = yaml.parse(relevant) } catch (err) { config = null }
+    if (!config || yaml.errors.length) {
+      // 单个损坏的 provider 或列表项不应导致整个配置失效。只恢复 rules 段的同级条目。
+      var ruleSections = sections.filter(part => /^["']?rules["']?[ \t]*:/.test(part))
+      var providerText = sections.filter(part => /^["']?rule-providers["']?[ \t]*:/.test(part)).join("\n")
+      function readSection(part) {
+        var reader = new YAML()
+        try {
+          var result = reader.parse(part)
+          if (!reader.errors.length) return result
+        } catch (err) {}
+      }
+      var failedRows = new Map()
+      var rules = ruleSections.length == 1 && readSection(ruleSections[0])?.rules
+      if (!Array.isArray(rules) && ruleSections.length == 1 && /^["']?rules["']?[ \t]*:[ \t]*(?:#[^\r\n]*)?\r?\n/.test(ruleSections[0])) {
+        rules = []
+        var indent
+        for (var line of ruleSections[0].split(/\r?\n/).slice(1)) {
+          if (/^\s*(?:#|$)/.test(line)) continue
+          var item = /^([ \t]*)-[ \t]+(.+)$/.exec(line)
+          if (item && indent === undefined) indent = item[1]
+          if (!item || item[1] !== indent) {
+            // 多行条件不截取第一行，避免丢失限制。
+            if (rules.length && /^\s/.test(line)) rules[rules.length - 1] = null
+            else rules.push(null)
+            failedRows.set(rules.length - 1, line.trim())
+            continue
+          }
+          var value = item[2].trim()
+          if (/^["']/.test(value)) value = readSection("rules:\n  - " + value)?.rules?.[0]
+          if (typeof value == "string" && /^[a-z][\w-]*\s*,/i.test(value)) rules.push(value)
+          else {
+            failedRows.set(rules.length, item[2])
+            rules.push(null)
+          }
+        }
+      }
+      if (!Array.isArray(rules) || !rules.some(row => typeof row == "string")) NodeInvalid("Clash 分流配置结构无效，请检查 rules 和 rule-providers")
+      config = {rules, failedRows, "rule-providers": providerText && readSection(providerText)?.["rule-providers"]}
+    }
   }
   if (Array.isArray(config?.rules) && (!config.rules.length || config.rules.some(row => typeof row == "string"))) return config
 }
@@ -4718,9 +4809,9 @@ function ClashRoutingRows(config, report) {
     rows.push(null)
     report.failures.push({rule, reason, critical: true})
   }
-  for (var rule of config.rules) {
+  for (var [index, rule] of config.rules.entries()) {
     if (typeof rule != "string" || /[\r\n]/.test(rule)) {
-      skip("rules", "Clash 规则应为单行文本")
+      skip(config.failedRows instanceof Map && config.failedRows.get(index) || "rules", "无法读取此条 Clash 分流规则")
       continue
     }
     if (!IsShadowrocketRuleSet(rule)) {
@@ -4730,11 +4821,17 @@ function ClashRoutingRows(config, report) {
     if (TailRuleSet(rule, report)) { rows.push(null); continue }
     var fields = SplitRuleFields(rule)
     var provider = fields && Object.prototype.hasOwnProperty.call(providers, fields[1]) && providers[fields[1]]
-    if (!fields || !fields[2] || !ValidPolicy(fields[2]) || fields.slice(3).some(key => !/^no-resolve$/i.test(key))) {
+    if (!fields || !fields[2] || !ValidPolicy(fields[2]) || fields.slice(3).some(key => !/^no[-_]resolve$/i.test(key))) {
       skip(rule, "RULE-SET 含无法保留的附加条件")
       continue
     }
     var policy = fields[2]
+    if (provider && typeof provider == "object") {
+      provider = {...provider}
+      for (var key of ["type", "behavior", "format"]) {
+        if (typeof provider[key] == "string") provider[key] = provider[key].trim().toLowerCase()
+      }
+    }
     if (!provider || !["classical","domain","ipcidr"].includes(provider.behavior) ||
         provider.format && !["yaml","text"].includes(provider.format)) {
       skip(rule, "未找到对应的文本规则集，二进制 MRS 需先转换")
@@ -4743,7 +4840,7 @@ function ClashRoutingRows(config, report) {
         if (typeof value != "string" || /[\r\n]/.test(value)) { skip(rule, "内联规则集条目无效"); continue }
         if (provider.behavior == "classical") {
           var parts = SplitRuleFields(value)
-          if (!parts || parts.length < 2 || parts.slice(2).some(key => !/^no-resolve$/i.test(key)) ||
+          if (!parts || parts.length < 2 || parts.slice(2).some(key => !/^no[-_]resolve$/i.test(key)) ||
               /^(?:rule-set|final|match)$/i.test(parts[0])) { skip(value, "内联分流含额外条件或嵌套引用"); continue }
           rows.push(parts.slice(0, 2).join(",") + "," + policy)
         } else {
@@ -5891,8 +5988,12 @@ function RuleFailureGroups(failures) {
 }
 
 // ⟦2026-11-02 18:07⟧ reject/跳转重写转换排除已识别的分流，避免把末尾策略误转为 url reject。
+function ShortReject(row) {
+  return /^("(?:\\.|[^"\\])+"|'(?:\\.|[^'\\])+'|\S+)[ \t]+(?:([-_])[ \t]+)?(reject(?:-200|-img|-dict|-array)?)(?:\s+(?:#|;|\/\/).*)?\s*$/i.exec(row.trim())
+}
+
 function NativeRewriteSpacing(row) {
-  return row.replace(/^(\S+)[ \t]+(url(?:-and-header)?)[ \t]+(reject(?:-[a-z0-9-]+)?|30[27]|(?:script-)?(?:request|response)-(?:header|body)|echo-response)(?=\s|$)/i,
+  return row.replace(/^(\S+(?:[ \t]+\S+(?=[ \t]+url-and-header[ \t]))?)[ \t]+(url(?:-and-header)?)[ \t]+(reject(?:-[a-z0-9-]+)?|30[27]|(?:(?:script|jsonjq)-)?(?:request|response)-(?:header|body)|(?:script-)?echo-response)(?=\s|$)/i,
     (_, pattern, separator, action) => pattern + " " + separator.toLowerCase() + " " + action.toLowerCase())
 }
 
@@ -5908,7 +6009,7 @@ function isQuanXRewrite(content, report) {
       var originalRewrite = cnt[i].replace(/\r$/, "")
       var cnti = originalRewrite.trim()
       var noteParts = RuleNoteSplit(cnti)
-      cnti = NativeRewriteSpacing(noteParts.body)
+      cnti = NativeRewriteSpacing(RuleAlias(noteParts.body))
       if (!noteParts.note && /^\{#/.test(cnti)) { continue } // 未闭合说明不作为重写正文透传。
       if (!cnti || /^(?:#|;|\/\/)/.test(cnti)) { continue }
       // ⟦2026-09-16 16:36 +08⟧ 注释内的配置区段仅在该注释中有效，不延续到脚本正文。
@@ -5970,11 +6071,8 @@ function isQuanXRewrite(content, report) {
         continue
       }
       // 分流区段外只识别已知类型且逗号后仍有内容的行，不再把 url, 等 JS 字段视为分流。
-      var filterRule = /^[a-z][\w-]*\s*,/i.test(cnti) && (
-        section == "[rule]" || section == "[filter_local]" ||
-        /^(?:(?:host|domain)(?:-[\w-]+)?|ip-cidr6?|ip6-cidr|ip-asn|geoip|user-agent|final)\s*,\s*\S/i.test(cnti) ||
-        /^(?:AND|OR|NOT)\s*,\s*\(/i.test(cnti)
-      )
+      var filterRule = IsMixedRule(cnti) ||
+        (typec == "rewrite-rules" || section == "[rule]" || section == "[filter]" || section == "[filter_local]") && /^[a-z][\w-]*\s*,/i.test(cnti)
       var failureCount = failures.length
       var redirect = !filterRule && ShadowrocketRedirect(cnti)
       if (redirect) {
@@ -5985,6 +6083,16 @@ function isQuanXRewrite(content, report) {
           cnt0.push(RuleNoteJoin(noteParts.note, redirect.pattern + " url " + redirect.action + " " + redirect.target))
         }
         continue
+      }
+      var short = !filterRule && ShortReject(cnti)
+      if (short && (section == "[url rewrite]" || /^["']?\^?https?/i.test(cnti))) {
+        var action = short[3].toLowerCase()
+        if (short[2] == "_" && action == "reject") action = "reject-200"
+        var pattern = UnquoteRuleField(short[1])
+        if (!/\s/.test(pattern)) {
+          cnt0.push(RuleNoteJoin(noteParts.note, pattern + " url " + action))
+          continue
+        }
       }
       var rocket = !filterRule && ShadowrocketReject(cnti)
       if (rocket) {
@@ -6022,10 +6130,10 @@ function isQuanXRewrite(content, report) {
             "jq 规则的 URL 位置多出 http-request/http-response 动作，源格式错误" : "jq 规则缺少有效 URL、表达式，或引号未闭合"
           failures.push({rule: originalRewrite, reason})
         }
-      } else if (/\surl(?:-and-header)?\s+jsonjq-(?:request|response)-body\s/i.test(cnti)) {
-        // 原生 jq 已是目标格式，保留其匹配表达式和正文。
+      } else if (/^\S+(?:\s+\S+(?= url-and-header ))? url(?:-and-header)? (?:jsonjq-(?:request|response)-body|(?:script-)?(?:request|response)-(?:header|body)|(?:script-)?echo-response|30[27]|reject(?:-[\w-]+)?)(?:\s|$)/i.test(cnti)) {
+        // 原生重写的参数可能包含 http-response、pattern 等文本，不能再次派发为外部脚本。
       } else if (filterRule && /^(?:AND|OR|NOT)\s*,/i.test(cnti)) {
-        var children = Pmix && loonModule && LoonDomainOR(noteParts.note + cnti)
+        var children = Pmix && SimpleRuleOR(noteParts.note + cnti)
         if (children) {
           cnt0.push(...children.map(rule => Rule_Policy(rule, report, originalRewrite)).filter(Boolean))
           continue
@@ -6064,7 +6172,7 @@ function isQuanXRewrite(content, report) {
         failures.push({rule: originalRewrite, reason: "jsonjq 需要 Quantumult X build 845 或更新版本", critical: true})
         continue
       }
-      if (cnti!="" && cnti.trim()[0]!="[" && cnti.indexOf("RULE-SET")==-1 && !/cronexp\=|type\=cron/.test(cnti.replace(/ /g,""))) { //&& !RuleK.some(RuleCheck)
+      if (cnti!="" && cnti.trim()[0]!="[" && !/^RULE-SET\s*,/i.test(cnti) && !/cronexp\=|type\=cron/.test(cnti.replace(/ /g,""))) { //&& !RuleK.some(RuleCheck)
         if (!(/\;$/.test(cnti))) { // 某些特殊情形 let url = xxx;
         // 原生/转换后的 echo-response 也排除内联 JSON、HTML、远程 URL 和空文件名，保留本地文件引用。
         var echo = cnti.match(/\surl(?:-and-header)?\s+echo-response\s+\S[\s\S]*?\s+echo-response(?:\s+([\s\S]*))?$/i)
