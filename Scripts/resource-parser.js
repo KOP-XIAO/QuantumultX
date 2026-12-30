@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-26 06:38⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-30 18:40⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -125,9 +125,125 @@ resource_parser_url = https://raw.githubusercontent.com/KOP-XIAO/QuantumultX/mas
 // ==== Parser Helper UI by Quantumult-X (918+) ====
 var $parser = $parser || {};
 
-// schema：作者声明的全部参数（不带 value）
+// 解析器参数按需添加，模块参数带来源声明的默认值。
 $parser.hashSchema = function () {
-  // helper 必须定义在函数体内部 —— 协议要求三个函数自包含
+  // v2 三个入口会被单独提取。声明只在这里读取，主流程也用同一份默认值。
+  function _moduleItems(content) {
+    var items = [], seen = Object.create(null);
+    function scalar(value) {
+      var s = value.trim();
+      if (/^".*"$/.test(s)) {
+        try { return JSON.parse(s); } catch (e) { return s.slice(1, -1); }
+      }
+      return /^'.*'$/.test(s) ? s.slice(1, -1).replace(/''/g, "'") : s;
+    }
+    function fields(text) {
+      var list = [], start = 0, quote = "";
+      for (var i = 0; i < text.length; i++) {
+        var c = text[i];
+        if (quote) {
+          if (c === "\\") i++;
+          else if (c === quote) quote = "";
+        } else if (c === '"' || c === "'") quote = c;
+        else if (c === ",") { list.push(text.slice(start, i).trim()); start = i + 1; }
+      }
+      return list.concat(text.slice(start).trim());
+    }
+    function add(source, name, spec) {
+      if (!name || seen[name] || /[{}\x00-\x1f]/.test(name)) return;
+      var key;
+      try { key = "arg." + encodeURIComponent(name); } catch (e) { return; }
+      var type = spec.type === "input" ? "text" : spec.type;
+      var item = { type: type, key: key, label: spec.title || name, value: spec.default || "" };
+      if (spec.description) item.description = spec.description;
+      if (type === "switch") {
+        item.onValue = "true";
+        item.offValue = "false";
+        item.value = /^(true|1|yes|on)$/i.test(item.value);
+      } else if (type === "select") {
+        if (!spec.options || !spec.options.length) return;
+        item.options = spec.options.filter(function (option) { return option.value !== undefined; })
+          .map(function (option) { return { label: option.label || option.value, value: option.value }; });
+        if (!item.options.length) return;
+        if (source === "stash" && spec.default === undefined) {
+          item.options = [{ label: "请选择", value: "" }].concat(item.options);
+        }
+      } else if (type !== "text") return;
+      // 绑定规则仅供 JS 主流程读取，不写入原生控件 JSON。
+      Object.defineProperty(item, "binding", { value: { source: source, name: name, spec: spec } });
+      seen[name] = true;
+      items.push(item);
+    }
+
+    var lines = content.split(/\r?\n/);
+    // 面板没有全局 YAML()。只读取 Stash v1 的块式声明，正文留给原有 YAML 解析器。
+    if (/^arguments-version:[ \t]*1[ \t]*(?:#.*)?\r?$/m.test(content)) {
+      var indent = 0, spec, option, name, inside = false;
+      for (var line of lines) {
+        if (/^(?:\s*#|\s*$)/.test(line)) continue;
+        if (/^arguments:\s*(?:#.*)?$/.test(line)) { inside = true; continue; }
+        if (!inside) continue;
+        if (/^\S/.test(line)) break;
+        var field = /^( +)(-\s+)?([a-zA-Z][\w-]*)\s*:\s*(.*)$/.exec(line);
+        if (!field) continue;
+        if (!indent) indent = field[1].length;
+        var prop = field[3], value = scalar(field[4].replace(/("(?:\\.|[^"\\])*"|'(?:''|[^'])*')|\s+#.*$/g, function (_, s) { return s || ""; }));
+        if (field[1].length === indent) {
+          if (spec) add("stash", name, spec);
+          name = prop;
+          spec = Object.create(null);
+          spec.options = [];
+          option = null;
+        } else if (field[2] || option && field[1].length > option.depth) {
+          if (field[2]) { option = { depth: field[1].length }; spec.options.push(option); }
+          if (prop === "label" || prop === "value") option[prop] = value;
+        } else if (prop !== "options") spec[prop] = value;
+      }
+      if (spec) add("stash", name, spec);
+      return items;
+    }
+
+    var desc = /^[ \t]*#!arguments-desc[ \t]*=[ \t]*(.*)$/im.exec(content);
+    var loon = false;
+    lines.forEach(function (line) {
+      line = line.trim();
+      if (/^\[.+\]/.test(line)) loon = /^\[\s*argument\s*\]/i.test(line);
+      var arg = /^#!arg\s+(switch|text|select)\s+([^\s=]+)\s*=\s*(.*)$/i.exec(line);
+      if (arg) {
+        var type = arg[1].toLowerCase();
+        var values = type === "select" ? arg[3].split(/\s*\|\s*/).filter(Boolean) : [arg[3]];
+        add("qx", arg[2], { type: type, default: values[0], options: values.map(choice) });
+        return;
+      }
+      var surge = /^#!arguments\s*=\s*(.*)$/i.exec(line);
+      if (surge) {
+        fields(surge[1]).forEach(function (pair, i) {
+          var split = pair.indexOf(":");
+          var name = (split < 0 ? pair : pair.slice(0, split)).trim();
+          var value = split < 0 ? "" : scalar(pair.slice(split + 1));
+          add("surge", name, { type: /^(true|false)$/i.test(value) ? "switch" : "text", default: value,
+            description: !i && desc ? desc[1].replace(/\\n/g, "\n") : "" });
+        });
+        return;
+      }
+      var plugin = loon && /^([^\s=;#]+)\s*=\s*(input|select|switch)\s*(?:,(.*))?$/i.exec(line);
+      if (plugin) {
+        var spec = { type: plugin[2].toLowerCase(), options: [] };
+        fields(plugin[3] || "").forEach(function (entry) {
+          var meta = /^(tag|desc|type)\s*=\s*(.*)$/i.exec(entry);
+          if (meta) spec[{tag:"title", desc:"description", type:"value-type"}[meta[1].toLowerCase()]] = scalar(meta[2]);
+          else if (entry) spec.options.push(choice(scalar(entry)));
+        });
+        spec.default = spec.options.length ? spec.options[0].value : "";
+        add("loon", plugin[1], spec);
+      }
+    });
+    return items;
+
+    function choice(value) { return { label: value, value: value }; }
+  }
+
+
   function _overrideOptions() {
     return [
       { label: "沿用来源", value: "" },
@@ -408,12 +524,20 @@ $parser.hashSchema = function () {
       placeholder: "example@sample" });
   }
   sections.push({ type: "group", title: "⚙️ 高级设置", items: conversion.concat(_userAgentItems()) });
+  if (resourceType === "rewrite" && typeof resource.content === "string" && resource.content &&
+      /(?:^[ \t]*#!arg(?:uments\s*=|\s)|^[ \t]*\[\s*argument\s*\]|^arguments-version:)/im.test(resource.content)) {
+    var items = _moduleItems(resource.content);
+    if (items.length) {
+      sections.unshift({ type: "group", title: "🧩 模块设置", items: items });
+      return { version: 2, sections: sections };
+    }
+  }
   return {version: 1, sections: sections};
 };
 
 // hashToUI：回填已声明的字段，保留未识别参数的原文。
 $parser.hashToUI = function (hash) {
-  if (!hash) return { version: 1, sections: [], unknown: "" };
+  hash = hash || "";
 
   var schema = $parser.hashSchema();
   var allItems = Object.create(null);
@@ -431,6 +555,9 @@ $parser.hashToUI = function (hash) {
     if (!p) return;
     var eq = p.indexOf("=");
     var k = eq < 1 ? "" : p.substring(0, eq).trim();
+    if (k.startsWith("arg.") && !allItems[k]) {
+      try { k = "arg." + encodeURIComponent(decodeURIComponent(k.slice(4))); } catch (err) {}
+    }
     if (k === "tls-verification" && allItems.cert) k = "cert";
     var raw = p.substring(eq + 1);
     if (k === "user-agent" && allItems.UA) {
@@ -447,6 +574,17 @@ $parser.hashToUI = function (hash) {
       // 预置诊断值只在原始链接里保留。dbg 未声明，已由同一透传机制处理。
       values[k] = undefined;
       unknown.push(p);
+      return;
+    }
+    if (k.startsWith("arg.")) {
+      try {
+        var value = decodeURIComponent(raw);
+        if (meta.type === "switch" && !/^(true|false|1|0)$/i.test(value)) throw new Error();
+        values[k] = meta.type === "switch" ? /^(true|1)$/i.test(value) : value;
+      } catch (err) {
+        values[k] = undefined;
+        unknown.push(p);
+      }
       return;
     }
     if (meta.type === "switch") {
@@ -492,6 +630,7 @@ $parser.hashToUI = function (hash) {
   schema.sections.forEach(function (g) {
     var items = [];
     g.items.forEach(function (it) {
+      if (it.key.startsWith("arg.") && !(it.key in values)) values[it.key] = it.value;
       if (values[it.key] === undefined) return;
 
       var clone = JSON.parse(JSON.stringify(it));
@@ -510,6 +649,13 @@ $parser.hashToUI = function (hash) {
         }
       }
 
+      if (it.key.startsWith("arg.") && it.value !== clone.value) {
+        var defaultLabel = it.type === "switch" ? (it.value ? "开启" : "关闭") :
+          it.type === "select" ? it.options.find(option => option.value === it.value)?.label : it.value;
+        if (defaultLabel && defaultLabel.length <= 48) {
+          clone.description = (clone.description ? clone.description + "\n" : "") + "默认值为 " + defaultLabel;
+        }
+      }
       items.push(clone);
     });
 
@@ -523,8 +669,46 @@ $parser.hashToUI = function (hash) {
     }
   });
 
+  // info 只属于回填面板，无 key，不进入添加页或链接。仅读取顶层模块声明。
+  var resource = typeof $resource === "object" && $resource;
+  var build = typeof $environment === "object" && $environment ?
+    Number(String($environment.version || "").split("build")[1]) : 0;
+  var panelVersion = schema.version;
+  if (resource && resource.type === "rewrite" && resource.content && build >= 991) {
+    var meta = Object.create(null);
+    var stash = /^arguments-version:[ \t]*1\b/m.test(resource.content);
+    var header = String(resource.content).slice(0, 16384).replace(/^\uFEFF/, "");
+    for (var line of header.split(/\r?\n/)) {
+      var pair = /^[ \t]*#!(name|author|version|desc|description)[ \t]*=[ \t]*(.+)$/i.exec(line);
+      if (!pair && stash) pair = /^(name|author|version|desc|description):[ \t]*(.+)$/i.exec(line);
+      if (!pair) {
+        if (!stash && !/^\s*(?:[#;]|\/\/|$)/.test(line)) break;
+        continue;
+      }
+      var key = pair[1].toLowerCase();
+      var text = pair[2].trim().replace(/^(["'])(.*)\1$/, "$2")
+        .replace(/\\n|[\x00-\x1f\x7f\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").trim();
+      if (text && !/^[|>][-+]?$/.test(text) && !meta[key]) meta[key] = text;
+    }
+    var info = [];
+    var intro = meta.desc || meta.description;
+    for (var [key, label] of [["name", "名称"], ["author", "作者"], ["version", "版本"]]) {
+      if (meta[key]) info.push({ type: "info", label: label, value: meta[key] });
+    }
+    if (intro && intro !== meta.name) {
+      var summary = Array.from(intro);
+      if (!info.length) info.push({ type: "info", label: "说明" });
+      info[0].description = summary.length > 160 ? summary.slice(0, 159).join("") + "…" : intro;
+    }
+    if (info.length) {
+      var afterSettings = sections.length && sections[0].items[0].key.startsWith("arg.") ? 1 : 0;
+      sections.splice(afterSettings, 0, { type: "group", title: "📦 模块信息", items: info });
+      panelVersion = 2;
+    }
+  }
+
   return {
-    version: 1,
+    version: panelVersion,
     sections: sections,
     unknown: unknown.join("&")
   };
@@ -553,6 +737,10 @@ $parser.uiToHash = function (values) {
     var meta = allItems[k];
     var serialized;
 
+    if (meta && k.startsWith("arg.")) {
+      if (v !== meta.value) parts.push(k + "=" + encodeURIComponent(String(v)));
+      return;
+    }
     if (meta && meta.type === "switch") {
       serialized = v ? meta.onValue : meta.offValue;
     } else if (meta && meta.type === "tags") {
@@ -570,7 +758,7 @@ $parser.uiToHash = function (values) {
   });
 
   if (typeof values.__unknown === "string" && values.__unknown) parts.push(values.__unknown);
-  return parts.join("&");
+  return parts.join("&").replace(/[, \r\n]/g, encodeURIComponent);
 };
 
 // end ==== Parser Helper UI by Quantumult-X (918+) ====
@@ -589,7 +777,10 @@ const inRetry = currentUA && currentUA.length > 0;
 
 let link0 = typeof $resource.link == "string" ? $resource.link : ""
 let content0 = typeof $resource.content == "string" ? $resource.content : ""
-let subinfo = $resource.info
+// 991+ 仅实际下载提供这两项；链接参数始终读原始 link。
+const responseHeaders = version >= 991 && $resource.headers || {}
+const responseURL = version >= 991 && typeof $resource.url == "string" ? $resource.url : ""
+let subinfo = $resource.info || responseHeaders["subscription-userinfo"]
 var invalidParameter = false
 
 function DecodeParameter(value) {
@@ -678,7 +869,9 @@ function ValidPolicy(value) {
 
 var retryUserAgent = ""
 var invalidUserAgent = false
-if (remoteResource && version >= 921 && !inRetry) {
+// 只改重写链接的 # 时 App 以原文重跑，retry 也拿不到新正文。
+const cachedRewrite = version >= 991 && $resource.type == "rewrite" && !responseURL && !$resource.headers
+if (remoteResource && version >= 921 && !inRetry && !cachedRewrite) {
   var agent = DecodeParameter(resourceParams.get("user-agent") ?? "")
   invalidUserAgent = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(agent)
   retryUserAgent = agent.trim() || (resourceParams.get("UA") === "1" ? UA_Retry : "")
@@ -1204,6 +1397,7 @@ var type0 = ""
 // flag=1,2,3 分别为节点、重写、分流。
 var flag = 1
 var resourceError = ""
+var moduleIssues = null
 var rocketSubscription = nodeTarget && /^shadowrocket:\/\/add\/sub:\/\//i.test(content0.trim())
 var rocketLink = rocketSubscription && /^shadowrocket:\/\/add\/(sub:\/\/[^?#\s]+)(?:\?([^#\r\n]*))?(?:#([^\r\n]*))?$/i.exec(content0.trim())
 var subscriptionURL = SubscriptionURL(rocketLink ? rocketLink[1] : content0)
@@ -1232,6 +1426,176 @@ function FailResource(reason) {
   return ""
 }
 
+// 在格式识别前展开模块声明。面板与主流程共享声明，正文按来源单次替换，不执行模板代码。
+function ApplyModuleArguments(text) {
+  var schema = $parser.hashSchema()
+  if (schema.version !== 2) return text
+  moduleIssues = RuleFailureLog()
+  // 参数名区分大小写，原始文本不参与节点改名宏（$type、$index 等）的预处理。
+  var overrides = new Map()
+  if (para.includes("#")) {
+    for (var pair of para.slice(para.indexOf("#") + 1).split("&")) {
+      var pos = pair.indexOf("=")
+      if (pos <= 4 || !pair.startsWith("arg.")) continue
+      var key
+      try { key = decodeURIComponent(pair.slice(4, pos)) } catch (err) { continue }
+      if (!overrides.has(key)) overrides.set(key, pair.slice(pos + 1))
+    }
+  }
+  var args = Object.create(null)
+  for (var item of schema.sections[0].items) {
+    var {name, source, spec} = item.binding
+    var raw = overrides.get(name)
+    var value = String(item.value)
+    if (raw !== undefined) {
+      try { value = decodeURIComponent(raw) }
+      catch (err) { throw new Error(item.label + " 的参数编码无效") }
+    }
+    if (/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(value)) throw new Error(item.label + " 只能填写单行内容")
+    if (item.type == "switch") {
+      if (!/^(true|false|1|0)$/i.test(value)) throw new Error(item.label + " 需要开关值")
+      value = /^(true|1)$/i.test(value) ? "true" : "false"
+    }
+    if (item.type == "select" && !item.options.some(option => option.value === value)) {
+      throw new Error("请重新选择「" + item.label + "」")
+    }
+    var numeric = /^(number|integer)$/i.test(spec["value-type"])
+    if (numeric && value && (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(+value) ||
+        spec["value-type"] == "integer" && !Number.isSafeInteger(+value))) throw new Error(item.label + " 的数字无效")
+    if (source == "stash") {
+      var size = numeric ? Number(value) : Array.from(value).length
+      if (spec.required == "true" && !value.trim()) throw new Error("请填写「" + item.label + "」")
+      if (value && (size < Number(spec[numeric ? "minimum" : "min-length"]) ||
+          size > Number(spec[numeric ? "maximum" : "max-length"]))) throw new Error(item.label + " 超出允许范围")
+    }
+    args[name] = { source, value, numeric, toggle: item.type == "switch" }
+  }
+
+  if (schema.sections[0].items[0].binding.source == "stash") return StashModuleRewrites(text, args)
+  var section = ""
+  var expanded = text.split("\n").map(line => {
+    var row = line.trim()
+    if (!row || /^(#|;|\/\/)/.test(row)) return line
+    var header = /^\[([\w -]+)\]/.exec(row)
+    if (header) { section = header[1].trim().toLowerCase(); return line }
+    if (section == "argument") return ""
+    if (section == "rewrite" || section == "script") {
+      row = LoonArgumentRow(row, args)
+    }
+    if (!row.includes("{{{")) return row === line.trim() ? line : row
+    var disabled = false, missing = false
+    var replaced = row.replace(/\{\{\{([^{}\r\n]+)\}\}\}/g, (token, key) => {
+      var arg = args[key]
+      if (!arg || arg.source == "loon") { missing = true; return token }
+      if (arg.toggle && arg.source == "qx") {
+        if (arg.value == "false") disabled = true
+        return ""
+      }
+      return arg.value
+    }).trim()
+    if (missing) {
+      moduleIssues.push({rule: line, reason: "引用了未声明的模块参数"})
+      return ""
+    }
+    if (!disabled) return replaced
+    // 官方示例用行首开关控制整条规则。关闭后保留原生禁用行，使全部关闭仍可保存。
+    return RuleNoteMap(replaced, body => /^\S+\s+url\s+/i.test(body) ?
+      body.replace(/\s+url\s+/i, " -url ") : "")
+  }).join("\n")
+  if (moduleIssues.length && expanded.split("\n").every(row => IsRuleMetadata(row) || /^\[.*\]$/.test(row.trim()))) {
+    throw new Error("引用了未声明的模块参数")
+  }
+  return expanded
+}
+
+// 只折叠独立的布尔门控。其它匹配条件仍由 Loon 转换器判断，不能丢掉复合条件。
+function LoonArgumentRow(row, args) {
+  if (!row.includes("${")) return row
+  var disabled = false
+  row = row.replace(/^((?:request|response)\s+if\s+)\$\{([\w.-]+)\}(?:\s*==\s*(true|false))?\s*&&\s*/i,
+    (all, prefix, key, expected) => {
+      var arg = args[key]
+      if (arg?.source != "loon" || !arg.toggle) return all
+      disabled = arg.value !== (expected || "true").toLowerCase()
+      return prefix
+    })
+  row = row.replace(/^((?:request|response)\s+if\s+\$\{url\}\s*~=\s*\/(?:\\.|[^/\\])+\/i?)\s*&&\s*\$\{([\w.-]+)\}(?:\s*==\s*(true|false))?(?=\s+then\s)/i,
+    (all, prefix, key, expected) => {
+      var arg = args[key]
+      if (arg?.source != "loon" || !arg.toggle) return all
+      disabled ||= arg.value !== (expected || "true").toLowerCase()
+      return prefix
+    })
+  // 不触碰匹配表达式中的 url、请求头等运行时变量。
+  var then = /\s+then\s+/i.exec(row)
+  if (!then && !/^http-(?:request|response)\b/i.test(row)) return row
+  var start = then ? then.index + then[0].length : 0
+  var action = row.slice(start).replace(/("(?:\\.|[^"\\])*")|\$\{([^{}]+)\}/g, (token, literal, key) => {
+    if (literal) return token
+    var arg = args[key]
+    if (arg?.source != "loon") return token
+    if (arg.toggle) return arg.value
+    if (arg.numeric && arg.value) return String(Number(arg.value))
+    return JSON.stringify(arg.value)
+  })
+  row = row.slice(0, start) + action
+  if (!disabled) return row
+  try { return LoonRewrite2QX(row, "modern").replace(" url ", " -url ") }
+  catch (err) { return "" }
+}
+
+// 先解析 YAML，再替换标量，参数里的冒号、#、逗号不会生成额外字段。
+function StashModuleRewrites(text, args) {
+  var config = new YAML().parse(text)
+  var http = config?.http
+  if (!http || typeof http != "object") return text
+  function expand(s) {
+    return s.replace(/(\$?)\$\{args\.([\w-]+)\}/g, (token, escape, key) => {
+      if (escape) return token.slice(1)
+      if (!args[key]) throw new Error("未声明模块参数「" + key + "」")
+      return args[key].value
+    })
+  }
+  var rows = []
+  for (var key of ["url-rewrite", "body-rewrite"]) {
+    if (!Array.isArray(http[key])) continue
+    for (var rule of http[key]) {
+      if (typeof rule != "string" || /[\r\n]/.test(rule)) continue
+      var row = expand(rule).trim()
+      if (key == "body-rewrite") row = row.replace(/^(\S+)\s+(request|response)-jq\s+/, "$1 $2-body-json-jq ")
+      rows.push(row)
+    }
+  }
+  // Stash 脚本引用只处理有明确远程地址、阶段和匹配条件的条目。
+  if (Array.isArray(http.script)) {
+    for (var script of http.script) {
+      if (!script || typeof script != "object") continue
+      var provider = config["script-providers"]?.[expand(String(script.name ?? ""))]
+      var url = ModuleScriptURL(expand(String(provider?.url ?? "")))
+      var pattern = expand(String(script.match ?? ""))
+      var phase = expand(String(script.type ?? ""))
+      var body = expand(String(script["require-body"] ?? "false"))
+      if (!/^https?:\/\/[^\s<>"']+$/i.test(url) || !/^\S+$/.test(pattern) ||
+          !/^(request|response)$/.test(phase) || !/^(true|false)$/.test(body) ||
+          Object.keys(script).some(key => !/^(name|type|match|require-body|timeout|max-size|binary-mode)$/.test(key))) {
+        moduleIssues.push({rule: pattern, reason: "Stash 脚本地址、匹配条件或运行参数无法完整转换"})
+        continue
+      }
+      rows.push(pattern + " url script-" + phase + (body == "true" ? "-body " : "-header ") + url)
+    }
+  }
+  if (!rows.length) {
+    if (moduleIssues.length) throw new Error(moduleIssues.groups[0].reason)
+    return text
+  }
+  if (Array.isArray(http.mitm)) {
+    var hosts = http.mitm.filter(host => typeof host == "string" && !/[\r\n]/.test(host)).map(expand)
+    if (hosts.length) rows.push("hostname = " + hosts.join(", "))
+  }
+  return "[URL Rewrite]\n" + rows.join("\n")
+}
+
+
 function Parser() {
   if (nodeTarget && subinfo) {
     headerFlow = SubFlow()
@@ -1248,6 +1612,10 @@ function Parser() {
   try {
     if (/^https?:\/\/(?:www\.)?github\.com\//i.test(link0) && IsHTML(content0)) {
       content0 = ToRaw(content0)
+    }
+    if (typeQ == "rewrite" && /(?:#!arg|\[\s*argument\s*\]|^arguments-version:)/im.test(content0)) {
+      try { content0 = ApplyModuleArguments(content0) }
+      catch (err) { return FailResource("模块参数无效。" + err.message) }
     }
     var loonLink = /^(?:https?:\/\/(?:www\.)?nsloon\.com\/openloon\/|loon:\/\/)import\?(plugin|nodelist|rules|sub)=(.+)$/i.exec(link0)
     if (loonLink) {
@@ -1333,6 +1701,17 @@ function Parser() {
     else NotifyResource("❌ " + title, [reason])
     return FailResource(reason)
   }
+}
+
+// 下载提示只在正文无法直接确定格式时使用，不能让错误的 MIME 类型覆盖可用规则。
+function ResponseFilename() {
+  var field = String(responseHeaders["content-disposition"] || "")
+  var extended = /(?:^|;)\s*filename\*\s*=\s*UTF-8'[^']*'([^;]+)/i.exec(field)
+  if (extended) {
+    try { return decodeURIComponent(extended[1].trim()) } catch (err) {}
+  }
+  var plain = /(?:^|;)\s*filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(field)
+  return plain ? (plain[1] || plain[2]).trim() : ""
 }
 
 function IsHTML(content) {
@@ -1559,7 +1938,7 @@ function FailInput(title, step, body) {
 }
 
 function ResourceParse(body, routingRules) {
-  var ruleReport = {failures: RuleFailureLog(), hostnameFailures: [], changes: new Map(), warnings: [],
+  var ruleReport = {failures: moduleIssues || RuleFailureLog(), hostnameFailures: [], changes: new Map(), warnings: [],
     filtered: 0, duplicates: 0, hostnameFiltered: 0, hostnameEmpty: false,
     ignoredRegex: false, rewriteRequired: false}
   //预处理，分流/重写等处理完成
@@ -2144,6 +2523,7 @@ function Type_Check(subs) {
     const ProfileCheck = (item) => subs.indexOf(item) != -1; //是否为quanx配置文件
     var subsn = subs.split("\n")
     function hasRewriteAction() {
+      if (moduleIssues && /[ \t]-url[ \t]/.test(subs)) return true
       if (typeQ == "rewrite" && (rewriteProfileSection.test(subs) ||
           subsn.some(row => /\bscript[-_]path\s*=/i.test(row) || NativeRewriteSpacing(row) != row || /^["']?\^?https?/i.test(row.trim()) && ShortReject(row)))) return true
       if (!RewriteK.some(RewriteCheck)) return false
@@ -2311,7 +2691,9 @@ function Type_Check(subs) {
     } else if (QXProfile.every(ProfileCheck)) {
       typec = "profile"
       type = "profile"  //默认配置类型
-    } else if (/\.[cm]?js$/i.test(link0.split(/[?#]/)[0])) {
+    } else if (/\.[cm]?js$/i.test(link0.split(/[?#]/)[0]) ||
+        /\.[cm]?js$/i.test(responseURL.split(/[?#]/)[0]) || /\.[cm]?js$/i.test(ResponseFilename()) ||
+        /^(?:application|text)\/(?:x-)?(?:java|ecma)script\b/i.test(responseHeaders["content-type"] || "")) {
       type = "JS-0"
     }
     return type
@@ -3103,7 +3485,9 @@ function ShadowrocketRedirect(row) {
 }
 
 function IsLoonPlugin() {
-  return /\.(?:lpx|plugin)(?:[?#]|$)/i.test(link0)
+  if (/\.(?:lpx|plugin)(?:[?#]|$)/i.test(link0)) return true
+  if (typeQ != "rewrite" || !remoteResource || /\.(?:sgmodule|snippet|module)$/i.test(link0.split(/[?#]/)[0])) return false
+  return /\.(?:lpx|plugin)$/i.test(responseURL.split(/[?#]/)[0]) || /\.(?:lpx|plugin)$/i.test(ResponseFilename())
 }
 
 function LoonRewriteKind(row, section = "", loonModule = false) {
@@ -3128,6 +3512,23 @@ function LoonRewritePattern(pattern, ignoreCase) {
   return (ignoreCase ? "(?i)" : "") + pattern
 }
 
+// 仅外部模块中明确写成 ./ 或 ../ 的脚本地址按远程路径补全。原生脚本及裸文件名仍走本地。
+function ModuleScriptURL(path) {
+  if (!remoteResource || !(version >= 991) || !/^\.\.?\//.test(path) || /[\s\x00-\x1f\x7f<>"\\]/.test(path)) return path
+  var base = /^(https?:\/\/[^/?#@\\\s]+)(\/[^?#\\\s]*)?(?:[?#]|$)/i.exec(responseURL || link0)
+  if (!base || /[,<>"]/.test(base[0])) return path
+  var parts = (base[2] || "/").split("/")
+  parts.pop()
+  var target = path.split(/[?#]/, 1)[0]
+  for (var piece of target.split("/")) {
+    if (piece == ".") continue
+    if (piece == "..") {
+      if (parts.length > 1) parts.pop()
+    } else parts.push(piece)
+  }
+  return base[1] + parts.join("/") + path.slice(target.length)
+}
+
 function LoonRewriteURL(url) {
   if (!/^https?:\/\/[^/?#]+/i.test(url) || /[\s\x00-\x1f\x7f<>"\\]|\$\{/.test(url)) {
     NodeInvalid("Loon 重写或脚本地址无法安全表示")
@@ -3141,13 +3542,14 @@ function IgnoreScriptRuntimeOption(key) {
 }
 
 function LoonScriptRewrite(phase, pattern, url, options) {
-  if (!NodeBool(options.enable ?? options.enabled, true)) return ""
+  var enabled = NodeBool(options.enable ?? options.enabled, true)
+  if (!enabled && !moduleIssues) return ""
   if (Object.keys(options).some(key => !IgnoreScriptRuntimeOption(key) &&
       !/^(?:enable|enabled|tag|img[-_]url|script-path|requires[-_]body|debug)$/.test(key)) || NodeBool(options.debug, false)) {
     NodeInvalid("无法等价保留 Loon 脚本参数或运行选项")
   }
   var stage = NodeBool(options["requires-body"] ?? options.requires_body, false) ? "body" : "header"
-  return pattern + " url script-" + phase + "-" + stage + " " + LoonRewriteURL(url)
+  return pattern + (enabled ? " url " : " -url ") + "script-" + phase + "-" + stage + " " + LoonRewriteURL(ModuleScriptURL(url))
 }
 
 function LoonRewrite2QX(row, kind) {
@@ -3181,6 +3583,8 @@ function LoonRewrite2QX(row, kind) {
     if (action[1] == "redirect" && args.length == 2 && /^30[27]$/.test(args[0])) {
       return pattern + " url " + args[0] + " " + LoonRewriteURL(LoonUnquote(args[1]))
     }
+    // 仅单参数 404 与原生 reject 同为空响应，不能丢掉第二个参数里的自定义正文。
+    if (action[1] == "reject" && args.length == 1 && args[0] == "404") return pattern + " url reject"
     if (/^(?:reject|reject_img|reject_dict|reject_array)$/.test(action[1]) && args.length == 1 && args[0] == "200") {
       return pattern + " url " + (action[1] == "reject" ? "reject-200" : action[1].replace("_", "-"))
     }
@@ -3301,12 +3705,14 @@ function SurgeHTTPScript(row, original, note, report) {
     var options = SurgeScriptOptions(legacy ? legacy[3] : named[1])
     var phase = /^(?:http-)(request|response)$/i.exec(legacy ? legacy[1] : options.type)?.[1].toLowerCase()
     var pattern = (legacy ? legacy[2] : options.pattern ?? "").replace(/^(["'])(.*)\1$/, "$2")
-    var path = options["script-path"] ?? ""
+    var path = ModuleScriptURL(options["script-path"] ?? "")
     if (!phase || !pattern || !path || /[\s\x00-\x1f\x7f]|^["']|["']$/.test(pattern) ||
         /[\s\x00-\x1f\x7f<>"']/.test(path)) NodeInvalid("Surge 脚本缺少可用的 URL 正则或脚本地址")
-    if (!NodeBool(options.enabled ?? options.enable, true)) return []
+    var enabled = NodeBool(options.enabled ?? options.enable, true)
+    if (!enabled && !moduleIssues) return []
     var body = NodeBool(options["requires-body"], false)
     var converted = RuleNoteJoin(note, pattern + " url script-" + phase + "-" + (body ? "body" : "header") + " " + path)
+    if (!enabled) return [RuleNoteMap(converted, body => body.replace(" url ", " -url "))]
     var changes = Object.keys(options).filter(key => !IgnoreScriptRuntimeOption(key) &&
       !/^(?:type|pattern|script-path|requires-body|enable|enabled|tag)$/.test(key) &&
       options[key] !== "" && (!/^(?:full-header-mode|debug)$/.test(key) || NodeBool(options[key], false)))
@@ -3380,6 +3786,10 @@ function Rewrite_Filter(subs, Pin, Pout, report) {
     for (var i = 0; i < subs.length; i++) {
         var noteParts = RuleNoteSplit(subs[i].trim());
         subi = noteParts.body;
+        if (moduleIssues && /^\S+\s+-url\s+\S+/.test(subi)) {
+            Nlist.push(subs[i])
+            continue
+        }
         var isHostname = /^hostname\s*=/i.test(subi)
         if (subi != "" && (subi.indexOf(" url ")!=-1 || /^(?:host(?:-suffix|-keyword|-wildcard)?|ip-cidr|ip6-cidr|geoip|ip-asn|user-agent|final)\s*,/i.test(subi) || subi.indexOf(" url-and-header ")!=-1 || isHostname)) {
             const notecheck = (item) => subi.indexOf(item) == 0
@@ -5884,6 +6294,8 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
     }
     if (/^hostname\s*=/.test(body)) {
       hostnameCount += body.slice(body.indexOf("=") + 1).split(",").filter(host => host.trim()).length
+    } else if (moduleIssues && /^\S+\s+-url\s+/.test(body)) {
+      report.filtered++
     } else if (!/^-|^\S+\s+-\s+/.test(body)) {
       kept++
     }
@@ -6025,6 +6437,10 @@ function isQuanXRewrite(content, report) {
         continue
       }
       if (surgeProfile && !rewriteProfileSection.test(section)) continue
+      if (moduleIssues && /^\S+\s+-url\s+\S+/.test(cnti)) {
+        cnt0.push(RuleNoteJoin(noteParts.note, cnti))
+        continue
+      }
       if (/^hostname\s*=/i.test(cnti)) {
         cnt0.push(originalRewrite)
         continue
