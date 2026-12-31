@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-31 21:20⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-31 22:16⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -1299,7 +1299,7 @@ $parser.hashToUI = function (hash) {
   function stat(label, count, unit) {
     return count ? label + " " + count + " " + (unit || "条") : "";
   }
-  // 原生面板按字号继续折行。短项每行最多三项，两个区域码组成的国旗按一个图标估宽。
+  // 普通统计短项每行最多三项。地区分布单独按五项排版。
   function statLines(parts) {
     var items = parts.filter(Boolean), lines = [];
     for (var start = 0; start < items.length;) {
@@ -1323,8 +1323,20 @@ $parser.hashToUI = function (hash) {
       if (description) item.description = description;
       rows.push(item);
     }
-    function distribution(map) {
-      return Array.from(map).sort((a,b) => b[1] - a[1]).map(pair => stat(pair[0], pair[1]));
+    function sortedCounts(map) {
+      return Array.from(map).sort((a,b) => b[1] - a[1]);
+    }
+    function distribution(map, unsupported) {
+      return sortedCounts(map).map(([label, n]) => stat(label, n) + (unsupported?.has(label) ? " ❌" : ""));
+    }
+    function regionLines(map) {
+      var regions = sortedCounts(map), lines = [];
+      // 同一地区的旗帜、数量和单位用窄不换行空格连接。首行数字过长时全组省略重复的量词。
+      var compact = regions.length >= 5 && regions.slice(0,5).reduce((sum, pair) => sum + String(pair[1]).length, 0) > 10;
+      for (var i = 0; i < regions.length; i += 5) {
+        lines.push(regions.slice(i,i+5).map(([flag,n]) => flag + "\u202f" + n + (compact ? "" : "\u202f条")).join("\u2009|\u2009"));
+      }
+      return lines.join("\n");
     }
     if (data.header) {
       var meta = Object.create(null);
@@ -1357,17 +1369,18 @@ $parser.hashToUI = function (hash) {
     if (!data.total && !data.hints.size) return rows;
     var notes = [];
     if (data.total) {
-      var counts = distribution(data.counts);
+      var counts = distribution(data.counts, server ? data.hints : null);
       if (data.info) counts.push(stat("含信息节点", data.info));
       notes.push(statLines(counts));
     }
     if (data.limited) notes.push("仅统计前 " + data.limited + " 行可识别的条目。");
-    else if (data.partial) notes.push("仅统计已识别的条目。");
-    if (data.hints.size) notes.push((server ? "需单独处理 " : "含特殊规则 ") + Array.from(data.hints).join("、"));
+    else if (data.partial && !(server && data.hints.size)) notes.push("仅统计已识别的条目。");
+    if (!server && data.hints.size) notes.push("含特殊规则 " + Array.from(data.hints).join("、"));
+    if (server && data.hints.has("Tailscale")) notes.push("Tailscale 请在 VPN 设置中启用。");
     if (data.total) add(server ? "原始节点" : "原始规则", (data.partial ? "已识别 " : "") + data.total + " 条", notes.join("\n"));
     else if (notes.length) add("识别说明","",notes.join("\n"));
     if (server) {
-      if (data.regions.size) add("地区分布","",statLines(distribution(data.regions)));
+      if (data.regions.size) add("地区分布","",regionLines(data.regions));
       var flow = data.flow;
       if (flow.remaining || flow.expiry) add("套餐信息","",
         statLines([flow.remaining && "剩余 " + flow.remaining, flow.expiry && "到期 " + flow.expiry]));
