@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-30 18:40⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2026-12-31 09:20⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -106,7 +106,8 @@
   ❖ cnt=1 高于 ntf。节点显示完整保留列表，重写和分流附规则类型预览
   ❖ dbg=1 或 type=X 在已有横幅上补充输入格式
 ⦿ sfilter/srename 通过资源链接或路径的 #参数 设置，脚本须为每个输入节点返回一项结果
-⦿ 类型参数 type=domain-set/rule/module/list/nodes
+⦿ 重写资源 build 991+ 若重定向后相对脚本路径变化，可用 script-base=https%3A%2F%2Fcdn.example.com%2Fm%2F 固定脚本目录
+⦿ 类型参数 type=domain-set/rule/module/loon/list/nodes
   ❖ 当解析器未能正确识别类型时, 可尝试使用此参数强制指定
 ⦿ 隐藏参数 hide=0, 禁用筛除的分流/重写，默认方式为删除
 ⦿ profile=111 , URL-Scheme 添加 QuanX 类型配置中远程资源
@@ -130,6 +131,7 @@ $parser.hashSchema = function () {
   // v2 三个入口会被单独提取。声明只在这里读取，主流程也用同一份默认值。
   function _moduleItems(content) {
     var items = [], seen = Object.create(null);
+    content = content.replace(/^\uFEFF/, "");
     function scalar(value) {
       var s = value.trim();
       if (/^".*"$/.test(s)) {
@@ -138,14 +140,16 @@ $parser.hashSchema = function () {
       return /^'.*'$/.test(s) ? s.slice(1, -1).replace(/''/g, "'") : s;
     }
     function fields(text) {
-      var list = [], start = 0, quote = "";
+      var list = [], start = 0, quote = "", depth = 0;
       for (var i = 0; i < text.length; i++) {
         var c = text[i];
         if (quote) {
           if (c === "\\") i++;
           else if (c === quote) quote = "";
         } else if (c === '"' || c === "'") quote = c;
-        else if (c === ",") { list.push(text.slice(start, i).trim()); start = i + 1; }
+        else if (c === "[" || c === "{") depth++;
+        else if (c === "]" || c === "}") depth = Math.max(0, depth - 1);
+        else if (!depth && c === ",") { list.push(text.slice(start, i).trim()); start = i + 1; }
       }
       return list.concat(text.slice(start).trim());
     }
@@ -153,7 +157,10 @@ $parser.hashSchema = function () {
       if (!name || seen[name] || /[{}\x00-\x1f]/.test(name)) return;
       var key;
       try { key = "arg." + encodeURIComponent(name); } catch (e) { return; }
-      var type = spec.type === "input" ? "text" : spec.type;
+      var type = String(spec.type || "").trim().toLowerCase();
+      if (/^(number|integer|url)$/.test(type)) { spec["value-type"] = type; type = "text"; }
+      if (type === "input") type = "text";
+      var numeric = /^(number|integer)$/i.test(spec["value-type"]);
       var item = { type: type, key: key, label: spec.title || name, value: spec.default || "" };
       if (spec.description) item.description = spec.description;
       if (type === "switch") {
@@ -165,50 +172,130 @@ $parser.hashSchema = function () {
         item.options = spec.options.filter(function (option) { return option.value !== undefined; })
           .map(function (option) { return { label: option.label || option.value, value: option.value }; });
         if (!item.options.length) return;
-        if (source === "stash" && spec.default === undefined) {
+        if (!item.options.some(function (option) { return option.value === item.value; })) {
+          item.value = source === "stash" ? "" : item.options[0].value;
+        }
+        if (!item.value && !item.options.some(function (option) { return option.value === ""; })) {
           item.options = [{ label: "请选择", value: "" }].concat(item.options);
         }
       } else if (type !== "text") return;
-      // 绑定规则仅供 JS 主流程读取，不写入原生控件 JSON。
-      Object.defineProperty(item, "binding", { value: { source: source, name: name, spec: spec } });
+      var hints = [];
+      if (type === "text") {
+        if (numeric) item.keyboard = "numeric";
+        else if (/^url$/i.test(spec["value-type"]) || /^https?:\/\//i.test(item.value)) item.keyboard = "url";
+      }
+      if (source === "stash") {
+        if (/^(true|yes|1)$/i.test(spec.required)) hints.push("必填");
+        var min = spec[numeric ? "minimum" : "min-length"], max = spec[numeric ? "maximum" : "max-length"];
+        var limit = min != null && max != null ? min + "–" + max : min != null ? "至少 " + min : max != null ? "至多 " + max : "";
+        if (limit) hints.push((numeric ? "范围 " : "长度 ") + limit + (numeric ? "" : " 字符"));
+      }
+      if (hints.length) item.description = [item.description, hints.join(" · ")].filter(Boolean).join("\n");
+      // 绑定信息仅供脚本使用，不写入原生控件 JSON。
+      // 同一校验同时供旧链接回填及实际保存使用。
+      function validate(value) {
+        if (/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(value)) return item.label + " 只能填写单行内容";
+        if (type === "switch" && !/^(true|false|1|0|yes|no|on|off)$/i.test(value)) return item.label + " 需要开关值";
+        if (type === "select" && !item.options.some(function (option) { return option.value === value; })) return "请重新选择「" + item.label + "」";
+        if (numeric && value && (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(+value) ||
+            /^integer$/i.test(spec["value-type"]) && !Number.isSafeInteger(+value))) return item.label + " 的数字无效";
+        if (source !== "stash") return "";
+        if (/^(true|yes|1)$/i.test(spec.required) && !value.trim()) return "请填写「" + item.label + "」";
+        var size = numeric ? Number(value) : Array.from(value).length;
+        if (value && (size < Number(spec[numeric ? "minimum" : "min-length"]) ||
+            size > Number(spec[numeric ? "maximum" : "max-length"]))) return item.label + " 超出允许范围";
+        return "";
+      }
+      Object.defineProperty(item, "binding", { value: { source: source, name: name, spec: spec, numeric: numeric, validate: validate } });
       seen[name] = true;
       items.push(item);
     }
 
-    var lines = content.split(/\r?\n/);
-    // 面板没有全局 YAML()。只读取 Stash v1 的块式声明，正文留给原有 YAML 解析器。
-    if (/^arguments-version:[ \t]*1[ \t]*(?:#.*)?\r?$/m.test(content)) {
-      var indent = 0, spec, option, name, inside = false;
+    var lines;
+    // 面板没有全局 YAML()。只读参数声明，正文留给主流程的 YAML 解析器。
+    function mapping(value) {
+      var result = Object.create(null);
+      fields(value.slice(1, -1)).forEach(function (field) {
+        var pair = /^([\w-]+)\s*:\s*(.*)$/.exec(field);
+        if (pair) result[pair[1]] = pair[1] === "options" ? choices(pair[2]) : scalar(pair[2]);
+      });
+      return result;
+    }
+    function choices(value) {
+      return /^\[.*\]$/.test(value) ? fields(value.slice(1, -1)).filter(Boolean).map(function (entry) {
+        return /^\{.*\}$/.test(entry) ? mapping(entry) : choice(scalar(entry));
+      }) : [];
+    }
+    if (content.includes("arguments:") && /^http:/m.test(content)) {
+      var inline = /^arguments:[ \t]*\{(.*)\}[ \t]*(?:#.*)?\r?$/m.exec(content);
+      if (inline) {
+        fields(inline[1]).forEach(function (pair) {
+          var entry = /^([\w.-]+)\s*:\s*(\{.*\})$/.exec(pair);
+          if (entry) add("stash", entry[1], mapping(entry[2]));
+        });
+        return items;
+      }
+    }
+    if (content.includes("arguments") && (/^arguments-version:[ \t]*["']?1["']?[ \t]*(?:#.*)?\r?$/m.test(content) ||
+        /^arguments:[ \t]*(?:#.*)?\r?$/m.test(content) && /^http:[ \t]*(?:#.*)?\r?$/m.test(content))) {
+      var indent = 0, spec, option, name;
+      var start = /^arguments:[ \t]*(?:#.*)?\r?$/m.exec(content);
+      if (!start) return items;
+      var rest = content.slice(start.index + start[0].length);
+      var stop = /^[^ \t\r\n#]/m.exec(rest);
+      lines = (stop ? rest.slice(0, stop.index) : rest).split(/\r?\n/);
       for (var line of lines) {
         if (/^(?:\s*#|\s*$)/.test(line)) continue;
-        if (/^arguments:\s*(?:#.*)?$/.test(line)) { inside = true; continue; }
-        if (!inside) continue;
-        if (/^\S/.test(line)) break;
-        var field = /^( +)(-\s+)?([a-zA-Z][\w-]*)\s*:\s*(.*)$/.exec(line);
+        var inlineOption = /^( +)-\s*(\{.*\})\s*(?:#.*)?$/.exec(line);
+        if (spec && inlineOption) { spec.options.push(mapping(inlineOption[2])); option = null; continue; }
+        var field = /^( +)(-\s+)?([\w.-]+)\s*:\s*(.*)$/.exec(line);
         if (!field) continue;
         if (!indent) indent = field[1].length;
         var prop = field[3], value = scalar(field[4].replace(/("(?:\\.|[^"\\])*"|'(?:''|[^'])*')|\s+#.*$/g, function (_, s) { return s || ""; }));
         if (field[1].length === indent) {
           if (spec) add("stash", name, spec);
           name = prop;
-          spec = Object.create(null);
-          spec.options = [];
+          spec = /^\{.*\}$/.test(value) ? mapping(value) : Object.create(null);
+          if (!Array.isArray(spec.options)) spec.options = [];
           option = null;
         } else if (field[2] || option && field[1].length > option.depth) {
           if (field[2]) { option = { depth: field[1].length }; spec.options.push(option); }
           if (prop === "label" || prop === "value") option[prop] = value;
-        } else if (prop !== "options") spec[prop] = value;
+        } else {
+          option = null;
+          spec[prop] = prop === "options" ? choices(value) : value;
+        }
       }
       if (spec) add("stash", name, spec);
       return items;
     }
 
-    var desc = /^[ \t]*#!arguments-desc[ \t]*=[ \t]*(.*)$/im.exec(content);
+    var desc = /#!arguments-desc/i.test(content.slice(0, 16384)) && /^[ \t]*#!arguments-desc[ \t]*=[ \t]*(.*)$/im.exec(content);
+    var descriptions = Object.create(null);
+    if (desc) desc[1].split(/\\n/).forEach(function (entry) {
+      var pair = /^\s*([^:：\s]+)\s*[:：]\s*(.+)$/.exec(entry);
+      if (pair) descriptions[pair[1]] = pair[2];
+    });
+    // 大部分模块只有几行声明，不为每条重写创建子串或逐条执行字段解析。
     var loon = false;
+    lines = [];
+    for (var at = content.indexOf("#!"); at >= 0; at = content.indexOf("#!", at + 2)) {
+      if (content.slice(at, at + 5).toLowerCase() !== "#!arg") continue;
+      var left = at;
+      while (left && /[ \t\uFEFF]/.test(content[left - 1])) left--;
+      if (left && !/[\r\n]/.test(content[left - 1])) continue;
+      var end = content.indexOf("\n", at);
+      lines.push(content.slice(at, end < 0 ? content.length : end));
+      if (end < 0) break;
+      at = end - 2;
+    }
+    if (content.includes("[") && /\[\s*argument\s*\]/i.test(content)) {
+      lines = content.match(/^[ \t]*(?:#!arg[^\r\n]*|\[[^\r\n]*\]|[^\s=;#]+[ \t]*=[ \t]*(?:input|select|switch|number|integer|url)\b[^\r\n]*)/gim) || [];
+    }
     lines.forEach(function (line) {
       line = line.trim();
       if (/^\[.+\]/.test(line)) loon = /^\[\s*argument\s*\]/i.test(line);
-      var arg = /^#!arg\s+(switch|text|select)\s+([^\s=]+)\s*=\s*(.*)$/i.exec(line);
+      var arg = /^#!arg\s+(switch|text|select|number|integer|url)\s+([^\s=]+)\s*=\s*(.*)$/i.exec(line);
       if (arg) {
         var type = arg[1].toLowerCase();
         var values = type === "select" ? arg[3].split(/\s*\|\s*/).filter(Boolean) : [arg[3]];
@@ -222,11 +309,11 @@ $parser.hashSchema = function () {
           var name = (split < 0 ? pair : pair.slice(0, split)).trim();
           var value = split < 0 ? "" : scalar(pair.slice(split + 1));
           add("surge", name, { type: /^(true|false)$/i.test(value) ? "switch" : "text", default: value,
-            description: !i && desc ? desc[1].replace(/\\n/g, "\n") : "" });
+            description: descriptions[name] || (!i && desc ? desc[1].replace(/\\n/g, "\n") : "") });
         });
         return;
       }
-      var plugin = loon && /^([^\s=;#]+)\s*=\s*(input|select|switch)\s*(?:,(.*))?$/i.exec(line);
+      var plugin = loon && /^([^\s=;#]+)\s*=\s*(input|select|switch|number|integer|url)\s*(?:,(.*))?$/i.exec(line);
       if (plugin) {
         var spec = { type: plugin[2].toLowerCase(), options: [] };
         fields(plugin[3] || "").forEach(function (entry) {
@@ -303,8 +390,6 @@ $parser.hashSchema = function () {
   }
 
   function _userAgentItems() {
-    var build = typeof $environment !== "undefined" && $environment ?
-      Number(String($environment.version || "").split("build")[1]) : NaN;
     var link = resource.link;
     if ((build > 0 && build < 921) ||
         (typeof link === "string" && link && !/^https?:\/\//i.test(link))) return [];
@@ -319,7 +404,9 @@ $parser.hashSchema = function () {
     ];
     return [{
       type: "select", key: "UA", label: "UA 替换",
-      description: (automatic ? "默认先用 Quantumult X。节点订阅无法导入且符合条件时自动换 UA 重取一次。" : "") +
+      description: grouped ? (automatic ? "默认先用 Quantumult X，订阅无法识别时可自动换 UA 重试一次。" :
+        "UA=1 使用 Shadowrocket。自定义填 user-agent。" + (resourceType === "rewrite" ? "保存后需手动更新资源才会重新下载。" : "")) :
+        (automatic ? "默认先用 Quantumult X。节点订阅无法导入且符合条件时自动换 UA 重取一次。" : "") +
         "build 921+ 的远程 HTTP(S) 资源可用所选 UA 重取一次。Shadowrocket 对应 UA=1，自定义使用 user-agent。",
       options: [
         { label: automatic ? "自动重试（默认）" : "Quantumult X 默认", value: "" },
@@ -339,10 +426,11 @@ $parser.hashSchema = function () {
         { type: "tags", key: "in", label: "保留规则",
           description: "用 in 保留正文命中任一关键词的规则。", placeholder: "weibo" },
         { type: "tags", key: "out", label: "排除规则",
-          description: "用 out 排除正文命中任一关键词的规则。", placeholder: "ad.example.com" },
-        { type: "select", key: "hide", label: "筛除处理",
-          description: (rewrite ? "hide=0 将关键词筛除的规则保留为禁用。" :
-            "同时使用 in 和 out 时，hide=0 仅将 out 命中的规则保留为禁用。") + "正则筛除直接移除。",
+          description: "用 out 排除正文命中任一关键词的规则。" + (grouped ? "与 in 同时命中时，排除优先。" : ""), placeholder: "ad.example.com" },
+        { type: "select", key: "hide", label: "筛除处理", value: "1",
+          description: grouped && rewrite ? "hide=0 将关键词筛除的规则保留为禁用。全部筛空时，可禁用的规则仍会保留为关闭状态。" :
+            (rewrite ? "hide=0 将关键词筛除的规则保留为禁用。build 991+ 若全部筛空，可禁用的重写会保留为关闭状态。" :
+            "同时使用 in 和 out 时，hide=0 仅将 out 命中的规则保留为禁用。正则筛除直接移除。"),
           options: [
             { label: "移除（默认）", value: "1" },
             { label: "保留为禁用", value: "0" }
@@ -359,6 +447,9 @@ $parser.hashSchema = function () {
   var replaceHelp = "填写 正则@替换文本。多项用 + 连接。正则中的 @ 写作 %40，替换文本中的 + 写作 %2B。";
   var resource = typeof $resource === "undefined" || !$resource ? {} : $resource;
   var resourceType = String(resource.type || "").toLowerCase();
+  var build = typeof $environment === "object" && $environment ?
+    Number(String($environment.version || "").split("build")[1]) : NaN;
+  var grouped = build >= 992;
   if (resourceType === "server" || resourceType === "uri") {
     return {
       version: 1,
@@ -369,11 +460,11 @@ $parser.hashSchema = function () {
               description: "用 in 按节点名匹配，命中任一标签即可保留。同一标签内用 . 连接时须同时命中，字面点写作 \\.",
               placeholder: "香港.IPLC" },
             { type: "tags", key: "out", label: "排除节点",
-              description: "用 out 按节点名排除，关键词写法同 in。", placeholder: "BGP.试用" },
+              description: grouped ? "用 out 排除命中的节点。与 in 同时命中时，排除优先。" : "用 out 按节点名排除，关键词写法同 in。", placeholder: "BGP.试用" },
             { type: "text", key: "regex", label: "正则保留",
-              description: "用 regex 匹配整条配置，保留命中的节点。", placeholder: "香港|IPLC" },
+              description: grouped ? "用 regex 匹配整条配置，在改名和排序前保留命中的节点。" : "用 regex 匹配整条配置，保留命中的节点。", placeholder: "香港|IPLC" },
             { type: "text", key: "regout", label: "正则排除",
-              description: "用 regout 匹配整条配置，排除命中的节点。", placeholder: "试用|到期" }
+              description: grouped ? "用 regout 匹配整条配置，在改名和排序前排除命中的节点。" : "用 regout 匹配整条配置，排除命中的节点。", placeholder: "试用|到期" }
           ] },
         { type: "group", title: "🏷️ 命名排序",
           items: [
@@ -406,7 +497,7 @@ $parser.hashSchema = function () {
             { type: "select", key: "aead", label: "VMess AEAD",
               description: "用 aead 调整 VMess AEAD，留空沿用来源。", options: _overrideOptions() },
             { type: "text", key: "cert", label: "证书校验",
-              description: "cert 填 1 开启，-1 关闭。build 938+ 可填独立于握手 SNI 的校验域名。",
+              description: grouped ? "cert 优先于来源设置。填 1 开启、-1 关闭，或指定独立的校验域名。" : "cert 填 1 开启，-1 关闭。build 938+ 可填独立于握手 SNI 的校验域名。",
               placeholder: "1 / -1 / cert.example.com" },
             { type: "text", key: "host", label: "主机名",
               description: "用 host 替换 TLS 或混淆主机名。协议支持时，末尾加 ☠️ 可补写缺失字段。",
@@ -455,7 +546,7 @@ $parser.hashSchema = function () {
             description: "用 policy 统一策略。留空沿用原策略，来源无策略时用 Shawn。",
             placeholder: "Proxy" },
           { type: "text", key: "pset", label: "策略映射",
-            description: "pset 在 policy 之后生效。填 正则@策略，多项用 + 连接。正则中的 @ 写作 %40，策略名中的 + 写作 %2B。",
+            description: grouped ? "先应用 policy，再用 pset 映射。填 正则@策略，多项用 + 连接。字面 @ 和 + 分别写 %40 和 %2B。" : "pset 在 policy 之后生效。填 正则@策略，多项用 + 连接。正则中的 @ 写作 %40，策略名中的 + 写作 %2B。",
             placeholder: "weibo@Proxy" }
         ] },
       { type: "group", title: "🔗 网络路由",
@@ -506,7 +597,7 @@ $parser.hashSchema = function () {
   if (isFilter) {
     typeOptions.push({ label: "分流规则", value: "rule" }, { label: "域名集合", value: "domain-set" });
   } else {
-    typeOptions.push({ label: "Surge 模块", value: "module" });
+    typeOptions.push({ label: "Surge 模块", value: "module" }, { label: "Loon 插件", value: "loon" });
   }
   var conversion = [
     { type: "select", key: "type", label: "来源格式", description: formatHelp, options: typeOptions },
@@ -523,13 +614,49 @@ $parser.hashSchema = function () {
       description: "用 replace 对规则正文做正则替换，保留行首说明。" + replaceHelp,
       placeholder: "example@sample" });
   }
+  if (resourceType === "rewrite" && /^https?:\/\//i.test(resource.link || "") &&
+      build >= 991 &&
+      (/[#&]script-base=/.test(resource.link) || String(resource.content || "").includes("./") && /(?:script-path\s*=|script\(|\burl:)\s*["']?\.\.?\//i.test(resource.content || ""))) {
+    conversion.push({ type: "text", key: "script-base", label: "相对脚本目录", keyboard: "url",
+      description: "用 script-base 固定 ./ 和 ../ 的起点。仅当资源有跳转且保存后脚本路径变化时填写可信目录。",
+      placeholder: "https://cdn.example.com/module/" });
+  }
   sections.push({ type: "group", title: "⚙️ 高级设置", items: conversion.concat(_userAgentItems()) });
   if (resourceType === "rewrite" && typeof resource.content === "string" && resource.content &&
-      /(?:^[ \t]*#!arg(?:uments\s*=|\s)|^[ \t]*\[\s*argument\s*\]|^arguments-version:)/im.test(resource.content)) {
+      (resource.content.includes("#!") || resource.content.includes("[") && /\[\s*argument\s*\]/i.test(resource.content) ||
+       resource.content.includes("arguments:") || resource.content.includes("arguments-version:"))) {
     var items = _moduleItems(resource.content);
     if (items.length) {
-      sections.unshift({ type: "group", title: "🧩 模块设置", items: items });
-      return { version: 2, sections: sections };
+      // 只隐藏所有引用都能确定与本次转换无关的参数。未知或混合用途保留。
+      var unused = Object.create(null), active = Object.create(null);
+      var stash = items[0].binding.source === "stash";
+      var area = "";
+      if (stash || items.some(function (item) { return item.binding.source === "surge"; })) {
+        var lines = stash ? resource.content.match(/^(?:[\w-]+:.*|[^\r\n]*\$\{args\..*)$/gm) :
+          resource.content.match(/^.*\{\{\{.*$/gm);
+        if (!lines) lines = [];
+        for (var row of lines) {
+          if (/^\s*(?:[#;]|\/\/)/.test(row)) continue;
+          if (stash) {
+            var section = /^([\w-]+):/.exec(row);
+            if (section) area = section[1];
+          }
+          if (!row.includes(stash ? "${args." : "{{{")) continue;
+          var blocked = stash ? /^(dns|proxies|proxy-groups|rules|rule-providers|proxy-providers)$/.test(area) :
+            /^\s*\S+\s+\S+\s+header(?:\s+(?:#|;|\/\/).*)?\s*$/i.test(row);
+          var refs = stash ? /\$\{args\.([\w.-]+)\}/g : /\{\{\{([^{}]+)\}\}\}/g;
+          var match;
+          while ((match = refs.exec(row))) (blocked ? unused : active)[match[1]] = true;
+        }
+      }
+      var editable = items.filter(function (item) {
+        var name = item.binding.name;
+        return !unused[name] || active[name];
+      });
+      if (editable.length) sections.unshift({ type: "group", title: "🧩 模块设置", items: editable });
+      var schema = { version: 2, sections: sections };
+      Object.defineProperty(schema, "bindings", { value: items });
+      return schema;
     }
   }
   return {version: 1, sections: sections};
@@ -548,8 +675,9 @@ $parser.hashToUI = function (hash) {
   var pairs = hash.split("&");
   var values = Object.create(null);
   var unknown = [];
+  var repairs = Object.create(null);
   var customUserAgent;
-  var decodedTextKeys = ["checkurl", "regex", "regout", "policy", "relay"];
+  var decodedTextKeys = ["script-base", "checkurl", "regex", "regout", "policy", "relay"];
 
   pairs.forEach(function (p) {
     if (!p) return;
@@ -579,11 +707,12 @@ $parser.hashToUI = function (hash) {
     if (k.startsWith("arg.")) {
       try {
         var value = decodeURIComponent(raw);
-        if (meta.type === "switch" && !/^(true|false|1|0)$/i.test(value)) throw new Error();
-        values[k] = meta.type === "switch" ? /^(true|1)$/i.test(value) : value;
+        if (meta.binding.validate(value)) throw new Error();
+        values[k] = meta.type === "switch" ? /^(true|1|yes|on)$/i.test(value) : value;
       } catch (err) {
-        values[k] = undefined;
-        unknown.push(p);
+        // 已知参数的错误值必须能被默认值覆盖，不能在 __unknown 中再次带回来。
+        values[k] = meta.value;
+        repairs[k] = meta.binding.validate(String(meta.value)) || "原值已失效，保存后采用当前选择。";
       }
       return;
     }
@@ -635,6 +764,7 @@ $parser.hashToUI = function (hash) {
 
       var clone = JSON.parse(JSON.stringify(it));
       clone.value = values[it.key];
+      if (repairs[it.key]) clone.description = [clone.description, repairs[it.key]].filter(Boolean).join("\n");
       if (it.type === "select") {
         if (it.key === "udp" || it.key === "tfo") {
           var number = Number(clone.value);
@@ -669,41 +799,188 @@ $parser.hashToUI = function (hash) {
     }
   });
 
-  // info 只属于回填面板，无 key，不进入添加页或链接。仅读取顶层模块声明。
+  // build 991+ 的只读行仅供回填。没有内容时保留原生的自动添加入口。
   var resource = typeof $resource === "object" && $resource;
   var build = typeof $environment === "object" && $environment ?
     Number(String($environment.version || "").split("build")[1]) : 0;
   var panelVersion = schema.version;
-  if (resource && resource.type === "rewrite" && resource.content && build >= 991) {
-    var meta = Object.create(null);
-    var stash = /^arguments-version:[ \t]*1\b/m.test(resource.content);
-    var header = String(resource.content).slice(0, 16384).replace(/^\uFEFF/, "");
+  if (resource && build >= 991) {
+    var rewrite = resource.type === "rewrite", server = resource.type === "server";
+    var info = [];
+    var controls = sections.reduce(function (n, g) { return n + g.items.length; }, 0);
+    var moduleCount = sections.length && sections[0].items[0].key.startsWith("arg.") ? sections[0].items.length : 0;
+    var active = controls - moduleCount;
+    if (rewrite && resource.content) moduleInfo(String(resource.content));
+    // 992 起说明跟随各自控件，主页与添加页复用同一份分组和说明。
+    if (build < 992) {
+      var tips = [], origin = host(resource.link);
+      if (values.in?.length && values.out?.length) tips.push("同时命中保留和排除时，排除优先。");
+      if (values.regex || values.regout) tips.push("正则匹配" + (server ? "整条节点配置，先筛选再改名和排序。" : rewrite ? "规则正文和主机名。" : "规则正文。"));
+      if (server && values.cert) tips.push("证书校验以这里的设置为准。");
+      if (values.cnt && values.ntf !== undefined) tips.push("明细优先于通知设置，关闭明细后恢复原选项。");
+      if (rewrite && values.UA) tips.push("保存时沿用缓存。手动更新资源后才会使用新 UA 下载。");
+      if (values.policy && values.pset) tips.push("先统一策略，再应用策略映射。");
+      if (active && (tips.length || active >= 3)) {
+        var tag = clean(resource.tag || "", 36);
+        if (/[\/?#@=]|%[a-f0-9]{2}|[a-z0-9_-]{28,}/i.test(tag)) tag = "";
+        var identity = [tag, origin].filter(Boolean).join(" · ");
+        info.push({type: "info", label: "解析器设置", value: active + " 项",
+          description: [identity].concat(tips).filter(Boolean).join("\n")});
+      }
+    }
+    if (info.length) {
+      sections.splice(moduleCount ? 1 : 0, 0, { type: "group", title: rewrite ? "📦 模块信息" : "📋 设置说明", items: info });
+      panelVersion = 2;
+    }
+  }
+
+  function host(url) {
+    var match = /^https?:\/\/([a-z0-9._-]+)(?::\d+)?(?:[\/?#]|$)/i.exec(url);
+    return match && match[1].length <= 96 ? match[1] : "";
+  }
+  function clean(value, max) {
+    var text = String(value).replace(/\\n|[\x00-\x1f\x7f\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").trim();
+    if (/(?:token|password|secret|authorization|api[-_]?key)\s*[:=]|tskey-|bearer\s/i.test(text)) return "";
+    text = text.replace(/https?:\/\/[^\s\]）)]+/gi, function (url) { return host(url); });
+    var chars = Array.from(text);
+    return chars.length > max ? chars.slice(0, max - 1).join("") + "…" : text;
+  }
+  // 仅使用作者明确声明的页面。避免把订阅、下载地址和访问参数变成面板链接。
+  function pageLink(text) {
+    if (build < 992 || !text) return "";
+    var page = text.split(/[?#]/, 1)[0];
+    if (page.length > 256 || !/^https?:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:\/[a-z0-9._~+\/-]*)?$/i.test(page) ||
+        /\/(?:sub|subscribe|subscription|token|auth|private|secret|password)(?:\/|$)|\/[a-z0-9_-]{28,}|\/\.{1,2}(?:\/|$)|\.$/i.test(page)) return "";
+    return page;
+  }
+  function moduleInfo(content) {
+    var meta = Object.create(null), links = Object.create(null);
+    var header = content.slice(0, 16384).replace(/^\uFEFF/, "");
+    if (build >= 992 && content.length > 16384 && content[16384] !== "\n") {
+      header = header.slice(0, Math.max(0, header.lastIndexOf("\n")));
+    }
+    var stash = /^(?:arguments-version|http):/m.test(header) && /^(?:arguments-version:|[ \t]+(?:url-rewrite|body-rewrite|script):)/m.test(header);
     for (var line of header.split(/\r?\n/)) {
-      var pair = /^[ \t]*#!(name|author|version|desc|description)[ \t]*=[ \t]*(.+)$/i.exec(line);
-      if (!pair && stash) pair = /^(name|author|version|desc|description):[ \t]*(.+)$/i.exec(line);
+      var pair = /^[ \t]*(?:#!|#|;|\/\/)[ \t]*@?([\w-]+)[ \t]*(?:=|:|：|\s)[ \t]*(.+)$/i.exec(line);
+      if (!pair && stash) pair = /^([\w-]+):[ \t]*(.+)$/.exec(line);
       if (!pair) {
         if (!stash && !/^\s*(?:[#;]|\/\/|$)/.test(line)) break;
         continue;
       }
       var key = pair[1].toLowerCase();
-      var text = pair[2].trim().replace(/^(["'])(.*)\1$/, "$2")
-        .replace(/\\n|[\x00-\x1f\x7f\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").trim();
+      if (!/^(name|author|version|desc|description|date|updated|category|homepage|support|requirement)$/.test(key)) continue;
+      var text = pair[2].trim().replace(/^(["'])(.*)\1$/, "$2");
+      if (key === "homepage" || key === "support") {
+        if (!meta[key]) links[key] = pageLink(text);
+        text = host(text);
+      } else if (build >= 992 && key === "author" && !meta.author) {
+        var profile = /\[(https?:\/\/[^\]]+)\]/i.exec(text);
+        links.author = profile && pageLink(profile[1]);
+      }
+      if (key === "author") text = text.replace(/\[https?:\/\/[^\]]+\]/ig, "");
+      text = clean(text, /^(desc|description)$/.test(key) ? 160 : 60);
       if (text && !/^[|>][-+]?$/.test(text) && !meta[key]) meta[key] = text;
     }
-    var info = [];
     var intro = meta.desc || meta.description;
     for (var [key, label] of [["name", "名称"], ["author", "作者"], ["version", "版本"]]) {
-      if (meta[key]) info.push({ type: "info", label: label, value: meta[key] });
+      if (!meta[key]) continue;
+      var entry = { type: "info", label: label, value: meta[key] };
+      if (key === "author" && links.author) entry.description = links.author;
+      info.push(entry);
     }
     if (intro && intro !== meta.name) {
-      var summary = Array.from(intro);
       if (!info.length) info.push({ type: "info", label: "说明" });
-      info[0].description = summary.length > 160 ? summary.slice(0, 159).join("") + "…" : intro;
+      info[0].description = [intro, info[0].description].filter(Boolean).join("\n");
     }
-    if (info.length) {
-      var afterSettings = sections.length && sections[0].items[0].key.startsWith("arg.") ? 1 : 0;
-      sections.splice(afterSettings, 0, { type: "group", title: "📦 模块信息", items: info });
-      panelVersion = 2;
+    var updated = meta.updated || meta.date;
+    if (updated) info.push({type: "info", label: "更新", value: updated});
+    var notes = [];
+    if (meta.category) notes.push("分类 " + meta.category);
+    if (meta.requirement) notes.push("来源要求 " + meta.requirement);
+    for (var [field, title] of [["homepage", "主页"], ["support", "支持"]]) {
+      if (links[field]) {
+        if ((meta.author && links[field] === links.author) || (field === "support" && links.support === links.homepage)) continue;
+        info.push({type: "info", label: title, description: links[field]});
+      } else if (meta[field] && !(field === "support" && meta.support === meta.homepage)) {
+        notes.push(title + " " + meta[field]);
+      }
+    }
+    var relative = !!allItems["script-base"];
+    if (!info.length && !notes.length && !controls && !relative && !schema.bindings &&
+        !/\b(?:echo-response|RULE-SET)\b/i.test(header)) return;
+
+    // 统计作者原文，不运行转换器、不读取脚本。大文件只扫描完整的前段行。
+    var limit = 65536, partial = content.length > limit;
+    var sample = partial ? content.slice(0, Math.max(0, content.lastIndexOf("\n", limit))) : content;
+    var urls = 0, scripts = 0, filters = 0, mitm = 0, disabled = 0, transparent = 0, rulesets = 0;
+    var bodies = false, rejects = false, echo = false, section = "", yaml = "", block = false;
+    var domains = [], seen = Object.create(null);
+    var format = stash ? "Stash" : "";
+    var source = schema.bindings?.[0]?.binding.source;
+    if (source) format = {qx:"Quantumult X", surge:"Surge", loon:"Loon", stash:"Stash"}[source];
+    if (!format && /\.(lpx|plugin)(?:[?#]|$)/i.test(resource.link)) format = "Loon";
+    if (!format && /\.sgmodule(?:[?#]|$)/i.test(resource.link)) format = "Surge";
+    for (var raw of sample.split("\n")) {
+      var row = raw.trim();
+      // 常见原生拦截及跳转行无需再检查插件段落、脚本和主机名语法。
+      var simple = !block && row[0] === "^" && /^\S+\s+url\s+(reject(?:-[\w-]+)?|30[27])(?:\s|$)/i.exec(row);
+      if (simple) { urls++; if (simple[1].length > 3) rejects = true; continue; }
+      if (!row || /^(#|;|\/\/)/.test(row)) continue;
+      if (block || row.startsWith("/*")) { block = !row.includes("*/"); continue; }
+      if (row[0] === "[") { section = row.toLowerCase(); continue; }
+      if (section === "[argument]") continue;
+      if (stash) {
+        var prop = /^(\s*)([\w-]+):/.exec(raw);
+        if (prop && (!prop[1] || /^(url-rewrite|body-rewrite|mitm|script)$/.test(prop[2]))) yaml = prop[2];
+        if (yaml === "script-providers" && prop?.[2] === "url") recordDomain(row);
+        if (!/^-\s/.test(row)) continue;
+        if (yaml === "mitm") { mitm++; continue; }
+        if (yaml === "script") { scripts++; continue; }
+        if (yaml !== "url-rewrite" && yaml !== "body-rewrite") continue;
+      }
+      row = row.replace(/^\{#.*?#\}\s*/, "");
+      if (/^hostname\s*=/i.test(row)) {
+        mitm += row.slice(row.indexOf("=") + 1).replace(/%[a-z]+%/ig, "").split(",").filter(function (v) {return v.trim();}).length;
+        continue;
+      }
+      if (/^rule-set\s*,/i.test(row)) { rulesets++; continue; }
+      if (/^(?:domain|host|ip(?:6)?|geoip|user-agent|process-name|and|or|not|final|match)(?:-[\w-]+)?\s*,/i.test(row)) { filters++; continue; }
+      if (/\s-url\s/i.test(row) || /\benabled?\s*=\s*false\b/i.test(row)) disabled++;
+      var script = /(?:\bscript-path\s*=|\bthen\s+script\(|\s+script-(?:request|response|echo)-\S+\s+)/i.exec(row);
+      if (script) {
+        scripts++;
+        recordDomain(row.slice(script.index));
+      } else if (stash || /^(?:request|response)\s+if\s+|\s(?:-?url|url-and-header)\s|\s(?:30[27]|reject(?:-[\w-]+)?|header)$/i.test(row) ||
+          /^\[(?:url rewrite|rewrite|body rewrite|map local)\]$/.test(section)) {
+        urls++;
+        if (/^\S+\s+\S+\s+header(?:\s+(?:#|;|\/\/).*)?$/i.test(row)) transparent++;
+      } else continue;
+      if (!format && /^(?:request|response)\s+if\s+/i.test(row)) format = "Loon";
+      if (/\breject(?:\b|_)/i.test(row)) rejects = true;
+      if (section === "[body rewrite]" || yaml === "body-rewrite" || /(?:-body\b|\bjson\.|requires[-_]body\s*=\s*true)/i.test(row)) bodies = true;
+      if (/\s(?:url|url-and-header)\s+echo-response\s+(?!https?:\/\/|data:)\S+/i.test(row)) echo = true;
+    }
+    function recordDomain(text) {
+      var url = /https?:\/\/[^\s"',)]+/i.exec(text), domain = url && host(url[0]);
+      if (domain && !seen[domain] && domains.length < 3) { seen[domain] = true; domains.push(domain); }
+    }
+    var stats = [];
+    if (urls) stats.push("重写 " + urls);
+    if (scripts) stats.push("脚本 " + scripts);
+    if (mitm) stats.push("MITM 主机 " + mitm);
+    if (filters) stats.push("分流 " + filters);
+    if (disabled) stats.push("原文禁用 " + disabled);
+    if (stats.length) notes.unshift(stats.join(" · "));
+    var features = [rejects && "请求拦截", bodies && "正文处理", moduleCount && moduleCount + " 项模块参数"].filter(Boolean);
+    if (features.length) notes.push(features.join(" · "));
+    if (domains.length) notes.push("脚本来源 " + domains.join("、"));
+    if (transparent) notes.push(transparent + " 条透明 URL 改写无法等价转换，已略过。");
+    if (echo) notes.push("请确认 echo-response 引用的本地响应文件已就位。");
+    if (rulesets) notes.push("含 " + rulesets + " 条规则集引用，请核对是否已单独添加。");
+    if (relative && !values["script-base"]) notes.push("相对脚本地址可能受重定向影响。保存后可刷新资源或指定脚本目录。");
+    if (partial) notes.push("仅统计原文前段，不代表导入数量。");
+    if (notes.length && (partial || urls !== 1 || moduleCount || scripts || mitm || filters || transparent || echo || rulesets || relative || (meta.homepage && !links.homepage) || meta.category || meta.requirement || (meta.support && !links.support))) {
+      info.push({type: "info", label: partial ? "原文概览（节选）" : "原文概览", value: format || "重写资源", description: notes.join("\n")});
     }
   }
 
@@ -724,7 +1001,7 @@ $parser.uiToHash = function (values) {
   });
 
   var parts = [];
-  var decodedTextKeys = ["checkurl", "regex", "regout", "policy", "relay", "user-agent"];
+  var decodedTextKeys = ["script-base", "checkurl", "regex", "regout", "policy", "relay", "user-agent"];
 
   Object.keys(values).forEach(function (k) {
     if (k === "__unknown") return;
@@ -753,6 +1030,8 @@ $parser.uiToHash = function (values) {
       if (decodedTextKeys.includes(k)) serialized = encodeURIComponent(serialized);
     }
 
+    // cert= 兼容原有证书参数的逐值回写，显式关闭仍保留 0 或 -1。
+    if (meta && (serialized === "" && k !== "cert" || k === "hide" && serialized === "1")) return;
     // 复合字段按原语法处理，保留 + 和 @ 等分隔符。
     parts.push(k + "=" + serialized.replace(/&/g, "%26"));
   });
@@ -780,7 +1059,7 @@ let content0 = typeof $resource.content == "string" ? $resource.content : ""
 // 991+ 仅实际下载提供这两项；链接参数始终读原始 link。
 const responseHeaders = version >= 991 && $resource.headers || {}
 const responseURL = version >= 991 && typeof $resource.url == "string" ? $resource.url : ""
-let subinfo = $resource.info || responseHeaders["subscription-userinfo"]
+let subinfo = $resource.info
 var invalidParameter = false
 
 function DecodeParameter(value) {
@@ -802,7 +1081,7 @@ const subtag = typeof $resource.tag != "undefined" ? $resource.tag : "";
 
 
 // 文件路径的 hash 从 build 951 起可用；旧式本地首行参数必须以 #key= 开头，不能读取说明块中的 #。
-var firstResourceLine = content0.split("\n")[0].trim();
+var firstResourceLine = /^[^\n]*/.exec(content0)[0].trim();
 const remoteResource = /^https?:\/\//i.test(link0)
 var useLinkParameters = remoteResource || (version >= 951 && link0.includes("#"))
 var para = useLinkParameters ? link0 :
@@ -925,6 +1204,9 @@ var Phost = resourceParams.get("host") ?? ""
 var Pcsha256 = version >= 646 ? resourceParams.get("csha") ?? "" : ""
 var Ppsha256 = version >= 646 ? resourceParams.get("psha") ?? "" : ""
 var typeQ = $resource.type ? String($resource.type).toLowerCase() : "unsupported"
+const forceLoonRewrite = typeQ == "rewrite" && typeU == "loon"
+if (forceLoonRewrite) typeU = "module"
+var moduleBase, loonBody
 var PRelay = DecodeParameter(resourceParams.get("relay") ?? "")
 var PUOT = version >= 665 ? resourceParams.get("uot") ?? "" : ""
 var PcheckU = DecodeParameter(resourceParams.get("checkurl") ?? "")
@@ -1398,6 +1680,8 @@ var type0 = ""
 var flag = 1
 var resourceError = ""
 var moduleIssues = null
+var disabledWithoutOutput = 0
+const preserveDisabled = version >= 991 && typeQ == "rewrite"
 var rocketSubscription = nodeTarget && /^shadowrocket:\/\/add\/sub:\/\//i.test(content0.trim())
 var rocketLink = rocketSubscription && /^shadowrocket:\/\/add\/(sub:\/\/[^?#\s]+)(?:\?([^#\r\n]*))?(?:#([^\r\n]*))?$/i.exec(content0.trim())
 var subscriptionURL = SubscriptionURL(rocketLink ? rocketLink[1] : content0)
@@ -1429,7 +1713,9 @@ function FailResource(reason) {
 // 在格式识别前展开模块声明。面板与主流程共享声明，正文按来源单次替换，不执行模板代码。
 function ApplyModuleArguments(text) {
   var schema = $parser.hashSchema()
-  if (schema.version !== 2) return text
+  var stash = /^http:[ \t]*(?:#.*)?\r?$/m.test(text) && /^[ \t]+(?:url-rewrite|body-rewrite|script):/m.test(text) ||
+    /^http:[ \t]*\{[^\r\n]*\b(?:url-rewrite|body-rewrite|script)\s*:/m.test(text)
+  if (schema.version !== 2 && !stash) return text
   moduleIssues = RuleFailureLog()
   // 参数名区分大小写，原始文本不参与节点改名宏（$type、$index 等）的预处理。
   var overrides = new Map()
@@ -1443,35 +1729,24 @@ function ApplyModuleArguments(text) {
     }
   }
   var args = Object.create(null)
-  for (var item of schema.sections[0].items) {
-    var {name, source, spec} = item.binding
+  for (var item of schema.bindings || []) {
+    var {name, source, numeric, validate} = item.binding
     var raw = overrides.get(name)
-    var value = String(item.value)
+    var value = String(item.value), error = ""
     if (raw !== undefined) {
       try { value = decodeURIComponent(raw) }
-      catch (err) { throw new Error(item.label + " 的参数编码无效") }
+      catch (err) { error = item.label + " 的参数编码无效" }
     }
-    if (/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(value)) throw new Error(item.label + " 只能填写单行内容")
-    if (item.type == "switch") {
-      if (!/^(true|false|1|0)$/i.test(value)) throw new Error(item.label + " 需要开关值")
-      value = /^(true|1)$/i.test(value) ? "true" : "false"
+    error = error || validate(value)
+    if (error && source != "stash") {
+      if (!schema.sections[0].items.includes(item)) value = String(item.value)
+      else throw new Error(error)
     }
-    if (item.type == "select" && !item.options.some(option => option.value === value)) {
-      throw new Error("请重新选择「" + item.label + "」")
-    }
-    var numeric = /^(number|integer)$/i.test(spec["value-type"])
-    if (numeric && value && (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(+value) ||
-        spec["value-type"] == "integer" && !Number.isSafeInteger(+value))) throw new Error(item.label + " 的数字无效")
-    if (source == "stash") {
-      var size = numeric ? Number(value) : Array.from(value).length
-      if (spec.required == "true" && !value.trim()) throw new Error("请填写「" + item.label + "」")
-      if (value && (size < Number(spec[numeric ? "minimum" : "min-length"]) ||
-          size > Number(spec[numeric ? "maximum" : "max-length"]))) throw new Error(item.label + " 超出允许范围")
-    }
-    args[name] = { source, value, numeric, toggle: item.type == "switch" }
+    if (item.type == "switch") value = /^(true|1|yes|on)$/i.test(value) ? "true" : "false"
+    args[name] = { source, value, numeric, toggle: item.type == "switch", error, explicit: raw !== undefined }
   }
 
-  if (schema.sections[0].items[0].binding.source == "stash") return StashModuleRewrites(text, args)
+  if (stash) return StashModuleRewrites(text, args)
   var section = ""
   var expanded = text.split("\n").map(line => {
     var row = line.trim()
@@ -1483,27 +1758,39 @@ function ApplyModuleArguments(text) {
       row = LoonArgumentRow(row, args)
     }
     if (!row.includes("{{{")) return row === line.trim() ? line : row
-    var disabled = false, missing = false
-    var replaced = row.replace(/\{\{\{([^{}\r\n]+)\}\}\}/g, (token, key) => {
+    var disabled = false, missing = false, emptyMatch = false
+    var replaced = row.replace(/\{\{\{([^{}\r\n]+)\}\}\}/g, (token, key, offset) => {
       var arg = args[key]
       if (!arg || arg.source == "loon") { missing = true; return token }
       if (arg.toggle && arg.source == "qx") {
         if (arg.value == "false") disabled = true
         return ""
       }
+      // 不允许把缺失的匹配值展开为更宽的拦截；空的行首注释开关可以照常移除。
+      if (!arg.value) {
+        var prefix = RuleNoteBody(row.slice(0, offset)).trimStart()
+        if (prefix && !/\s/.test(prefix) || /(?:^|,)\s*pattern\s*=\s*[^,]*$/i.test(prefix) ||
+            !prefix && !/^\^/.test(row.slice(offset + token.length).trimStart())) emptyMatch = true
+      }
       return arg.value
     }).trim()
+    if (emptyMatch && !disabled) {
+      moduleIssues.push({rule: line, reason: "请填写匹配条件中的空参数", compatibility: true})
+      return ""
+    }
     if (missing) {
-      moduleIssues.push({rule: line, reason: "引用了未声明的模块参数"})
+      moduleIssues.push({rule: line, reason: "引用了未声明的模块参数", compatibility: true})
       return ""
     }
     if (!disabled) return replaced
     // 官方示例用行首开关控制整条规则。关闭后保留原生禁用行，使全部关闭仍可保存。
-    return RuleNoteMap(replaced, body => /^\S+\s+url\s+/i.test(body) ?
-      body.replace(/\s+url\s+/i, " -url ") : "")
+    if (emptyMatch) { disabledWithoutOutput++; return "" }
+    var off = DisabledRewrite(replaced)
+    if (!off) disabledWithoutOutput++
+    return off
   }).join("\n")
-  if (moduleIssues.length && expanded.split("\n").every(row => IsRuleMetadata(row) || /^\[.*\]$/.test(row.trim()))) {
-    throw new Error("引用了未声明的模块参数")
+  if ((moduleIssues.length || disabledWithoutOutput) && expanded.split("\n").every(row => IsRuleMetadata(row) || /^\[.*\]$/.test(row.trim()))) {
+    throw new Error(moduleIssues.groups[0]?.reason || "已全部关闭，无法保留带条件的禁用规则。请至少开启一条重写。")
   }
   return expanded
 }
@@ -1512,20 +1799,19 @@ function ApplyModuleArguments(text) {
 function LoonArgumentRow(row, args) {
   if (!row.includes("${")) return row
   var disabled = false
-  row = row.replace(/^((?:request|response)\s+if\s+)\$\{([\w.-]+)\}(?:\s*==\s*(true|false))?\s*&&\s*/i,
-    (all, prefix, key, expected) => {
-      var arg = args[key]
-      if (arg?.source != "loon" || !arg.toggle) return all
-      disabled = arg.value !== (expected || "true").toLowerCase()
-      return prefix
-    })
-  row = row.replace(/^((?:request|response)\s+if\s+\$\{url\}\s*~=\s*\/(?:\\.|[^/\\])+\/i?)\s*&&\s*\$\{([\w.-]+)\}(?:\s*==\s*(true|false))?(?=\s+then\s)/i,
-    (all, prefix, key, expected) => {
-      var arg = args[key]
-      if (arg?.source != "loon" || !arg.toggle) return all
-      disabled ||= arg.value !== (expected || "true").toLowerCase()
-      return prefix
-    })
+  // 只剥离简单的 && 开关，保留 URL、请求头、或条件和未声明变量。
+  var before
+  do {
+    before = row
+    row = row.replace(/^((?:request|response)\s+if\s+)(!)?\$\{([\w.-]+)\}(?:\s*==\s*(true|false))?\s*&&\s*/i, gate)
+    row = row.replace(/^((?:request|response)\s+if\s+\$\{url\}\s*~=\s*\/(?:\\.|[^/\\])+\/i?)\s*&&\s*(!)?\$\{([\w.-]+)\}(?:\s*==\s*(true|false))?(?=\s+(?:then\s|&&))/i, gate)
+  } while (row.length < before.length && !row.includes("||"))
+  function gate(all, prefix, negate, key, expected) {
+    var arg = args[key]
+    if (arg?.source != "loon" || !arg.toggle || row.includes("||")) return all
+    if ((arg.value === (expected || "true").toLowerCase()) === !!negate) disabled = true
+    return prefix
+  }
   // 不触碰匹配表达式中的 url、请求头等运行时变量。
   var then = /\s+then\s+/i.exec(row)
   if (!then && !/^http-(?:request|response)\b/i.test(row)) return row
@@ -1541,27 +1827,48 @@ function LoonArgumentRow(row, args) {
   row = row.slice(0, start) + action
   if (!disabled) return row
   try { return LoonRewrite2QX(row, "modern").replace(" url ", " -url ") }
-  catch (err) { return "" }
+  catch (err) { disabledWithoutOutput++; return "" }
 }
 
 // 先解析 YAML，再替换标量，参数里的冒号、#、逗号不会生成额外字段。
 function StashModuleRewrites(text, args) {
-  var config = new YAML().parse(text)
+  var config
+  try { config = new YAML().parse(text) }
+  catch (err) {
+    // 无关段落损坏时单独读取 http 和它依赖的脚本提供者。
+    var blocks = text.split(/^(?=[^ \t\r\n#])/m).filter(block => /^(?:http|script-providers):/.test(block))
+    config = new YAML().parse(blocks.join("\n"))
+  }
   var http = config?.http
   if (!http || typeof http != "object") return text
-  function expand(s) {
-    return s.replace(/(\$?)\$\{args\.([\w-]+)\}/g, (token, escape, key) => {
+  function expand(s, match = false) {
+    return s.replace(/(\$?)\$\{args\.([\w.-]+)\}/g, (token, escape, key, offset) => {
       if (escape) return token.slice(1)
-      if (!args[key]) throw new Error("未声明模块参数「" + key + "」")
-      return args[key].value
+      var arg = args[key]
+      if (!arg) throw new Error("未声明模块参数「" + key + "」")
+      if (arg.error) {
+        var failure = new Error(arg.error)
+        failure.explicit = arg.explicit
+        throw failure
+      }
+      if (!arg.value && (match === true || match === "rule" && !/\s/.test(s.slice(0, offset).trimStart()))) {
+        throw new Error("请填写匹配条件中的「" + key + "」")
+      }
+      return arg.value
     })
+  }
+  function skip(rule, err) {
+    // 修改已参与转换的参数时指出无效输入，来源中其它缺项只影响引用它的条目。
+    if (err.explicit && cachedRewrite) throw err
+    moduleIssues.push({rule, reason: err.message, compatibility: true})
   }
   var rows = []
   for (var key of ["url-rewrite", "body-rewrite"]) {
     if (!Array.isArray(http[key])) continue
     for (var rule of http[key]) {
       if (typeof rule != "string" || /[\r\n]/.test(rule)) continue
-      var row = expand(rule).trim()
+      try { var row = expand(rule, "rule").trim() }
+      catch (err) { skip(rule, err); continue }
       if (key == "body-rewrite") row = row.replace(/^(\S+)\s+(request|response)-jq\s+/, "$1 $2-body-json-jq ")
       rows.push(row)
     }
@@ -1570,14 +1877,16 @@ function StashModuleRewrites(text, args) {
   if (Array.isArray(http.script)) {
     for (var script of http.script) {
       if (!script || typeof script != "object") continue
-      var provider = config["script-providers"]?.[expand(String(script.name ?? ""))]
-      var url = ModuleScriptURL(expand(String(provider?.url ?? "")))
-      var pattern = expand(String(script.match ?? ""))
-      var phase = expand(String(script.type ?? ""))
-      var body = expand(String(script["require-body"] ?? "false"))
+      try {
+        var provider = config["script-providers"]?.[expand(String(script.name ?? ""), true)]
+        var url = ModuleScriptURL(expand(String(provider?.url ?? ""), true))
+        var pattern = expand(String(script.match ?? ""), true)
+        var phase = expand(String(script.type ?? "")).toLowerCase()
+        var body = expand(String(script["require-body"] ?? "false")).toLowerCase()
+      } catch (err) { skip(String(script.match || script.name || ""), err); continue }
       if (!/^https?:\/\/[^\s<>"']+$/i.test(url) || !/^\S+$/.test(pattern) ||
           !/^(request|response)$/.test(phase) || !/^(true|false)$/.test(body) ||
-          Object.keys(script).some(key => !/^(name|type|match|require-body|timeout|max-size|binary-mode)$/.test(key))) {
+          Object.keys(script).some(key => !IgnoreScriptRuntimeOption(key) && !/^(name|type|match|require-body)$/.test(key))) {
         moduleIssues.push({rule: pattern, reason: "Stash 脚本地址、匹配条件或运行参数无法完整转换"})
         continue
       }
@@ -1589,7 +1898,12 @@ function StashModuleRewrites(text, args) {
     return text
   }
   if (Array.isArray(http.mitm)) {
-    var hosts = http.mitm.filter(host => typeof host == "string" && !/[\r\n]/.test(host)).map(expand)
+    var hosts = []
+    for (var host of http.mitm) {
+      if (typeof host != "string" || /[\r\n]/.test(host)) continue
+      try { hosts.push(expand(host, true)) }
+      catch (err) { skip(host, err) }
+    }
     if (hosts.length) rows.push("hostname = " + hosts.join(", "))
   }
   return "[URL Rewrite]\n" + rows.join("\n")
@@ -1597,7 +1911,7 @@ function StashModuleRewrites(text, args) {
 
 
 function Parser() {
-  if (nodeTarget && subinfo) {
+  if (nodeTarget && (subinfo || responseHeaders["subscription-userinfo"])) {
     headerFlow = SubFlow()
     if (Pinfo) nodeFlow = headerFlow
   }
@@ -1613,8 +1927,8 @@ function Parser() {
     if (/^https?:\/\/(?:www\.)?github\.com\//i.test(link0) && IsHTML(content0)) {
       content0 = ToRaw(content0)
     }
-    if (typeQ == "rewrite" && /(?:#!arg|\[\s*argument\s*\]|^arguments-version:)/im.test(content0)) {
-      try { content0 = ApplyModuleArguments(content0) }
+    if (typeQ == "rewrite" && /(?:#!arg|\[\s*argument\s*\]|^\uFEFF?(?:arguments-version|http):)/im.test(content0)) {
+      try { content0 = ApplyModuleArguments(content0.replace(/^\uFEFF/, "")) }
       catch (err) { return FailResource("模块参数无效。" + err.message) }
     }
     var loonLink = /^(?:https?:\/\/(?:www\.)?nsloon\.com\/openloon\/|loon:\/\/)import\?(plugin|nodelist|rules|sub)=(.+)$/i.exec(link0)
@@ -1970,6 +2284,10 @@ function ResourceParse(body, routingRules) {
     ruleReport.duplicates = total.length - unique.length
     if (Pcdn) unique = CarryRuleChanges(unique, CDN(unique), ruleReport)
     ruleReport.warnings = RetainedRuleChanges(unique, ruleReport)
+    if (preserveDisabled && (disabledWithoutOutput || ruleReport.noDisabledForm) &&
+        !unique.some(row => !/^hostname\s*=/i.test(RuleNoteBody(row)))) {
+      return FailResource("没有可保留的重写，带条件的规则无法直接禁用。请至少保留一条重写。")
+    }
     total = unique.join("\n")
   } else if (type0 == "Rule") {
     flag = 3
@@ -2268,15 +2586,24 @@ function NotifyNodeResult(kept, {failed = false, filteredOut = false, nextStep =
 
 // 响应头信息只读取数值和日期，缺失或无效字段不影响节点解析。
 function SubFlow() {
-  if (typeof subinfo != "string") return ""
-  var values = Object.create(null)
-  var info = subinfo.replace(/^\s*subscription-userinfo\s*:\s*/i, "")
-  for (var part of info.split(/[;,]/)) {
-    var field = /^\s*(upload|download|total|expire)\s*=\s*(.*?)\s*$/i.exec(part)
-    if (field) {
+  function fields(source) {
+    var data = Object.create(null)
+    if (typeof source != "string") return data
+    for (var part of source.replace(/^\s*subscription-userinfo\s*:\s*/i, "").split(/[;,]/)) {
+      var field = /^\s*(upload|download|total|expire)\s*=\s*(.*?)\s*$/i.exec(part)
+      if (!field) continue
       var key = field[1].toLowerCase()
       var value = /^\d+$/.test(field[2]) ? Number(field[2]) : NaN
-      values[key] = Number.isSafeInteger(value) && (!(key in values) || values[key] == value) ? value : NaN
+      data[key] = Number.isSafeInteger(value) && (!(key in data) || data[key] == value) ? value : NaN
+    }
+    return data
+  }
+  var values = fields(subinfo)
+  var fallback = fields(responseHeaders["subscription-userinfo"])
+  for (var key of ["upload", "download", "total", "expire"]) {
+    if (!Number.isFinite(values[key]) || key == "total" && values[key] === 0 ||
+        key == "expire" && !Number.isFinite(new Date(values[key] * 1000).getTime())) {
+      if (Number.isFinite(fallback[key])) values[key] = fallback[key]
     }
   }
   return FlowSummary(values.total, (values.upload === undefined ? 0 : values.upload) + values.download, values.expire)
@@ -2523,7 +2850,7 @@ function Type_Check(subs) {
     const ProfileCheck = (item) => subs.indexOf(item) != -1; //是否为quanx配置文件
     var subsn = subs.split("\n")
     function hasRewriteAction() {
-      if (moduleIssues && /[ \t]-url[ \t]/.test(subs)) return true
+      if ((moduleIssues || preserveDisabled) && /[ \t]-url[ \t]/i.test(subs)) return true
       if (typeQ == "rewrite" && (rewriteProfileSection.test(subs) ||
           subsn.some(row => /\bscript[-_]path\s*=/i.test(row) || NativeRewriteSpacing(row) != row || /^["']?\^?https?/i.test(row.trim()) && ShortReject(row)))) return true
       if (!RewriteK.some(RewriteCheck)) return false
@@ -3485,6 +3812,12 @@ function ShadowrocketRedirect(row) {
 }
 
 function IsLoonPlugin() {
+  if (forceLoonRewrite) return true
+  // 下载时的文件名在缓存重解析中不可见。只将明确的插件标记当作依据。
+  if (typeQ == "rewrite") {
+    if (loonBody === undefined) loonBody = /^[ \t\uFEFF]*(?:\[\s*argument\s*\]|#!raw-url\s*=\s*https?:\/\/[^\s?#]+\.(?:lpx|plugin)(?:[?#]|\s|$)|(?:request|response)\s+if\s+.*\$\{url\}\s*~=)/im.test($resource.content)
+    if (loonBody) return true
+  }
   if (/\.(?:lpx|plugin)(?:[?#]|$)/i.test(link0)) return true
   if (typeQ != "rewrite" || !remoteResource || /\.(?:sgmodule|snippet|module)$/i.test(link0.split(/[?#]/)[0])) return false
   return /\.(?:lpx|plugin)$/i.test(responseURL.split(/[?#]/)[0]) || /\.(?:lpx|plugin)$/i.test(ResponseFilename())
@@ -3513,9 +3846,33 @@ function LoonRewritePattern(pattern, ignoreCase) {
 }
 
 // 仅外部模块中明确写成 ./ 或 ../ 的脚本地址按远程路径补全。原生脚本及裸文件名仍走本地。
+function ModuleScriptBase() {
+  // 固定目录只读用户设置。仅在没有最终下载地址时参考同源的 raw-url。
+  var manual = resourceParams.get("script-base")
+  var safe = /^(https?:\/\/(?:\[[a-f\d:]+\]|[a-z0-9._-]+)(?::\d+)?)(\/[^?#\\\s,<>"']*)?$/i
+  if (manual && typeQ == "rewrite") {
+    var dir
+    try { dir = decodeURIComponent(manual).trim() } catch (_) {}
+    if (!dir || !safe.test(dir) || /[\x00-\x1f\x7f]/.test(dir)) NodeInvalid("请检查 script-base，需填写完整的 HTTP(S) 目录地址")
+    return dir.endsWith("/") ? dir : dir + "/"
+  }
+  // 真实下载的最终位置优先，避免同名声明把可用的 CDN 地址改回跳转入口。
+  if (responseURL) return responseURL
+  var link = safe.exec(link0.split(/[?#]/)[0])
+  var lines = String($resource.content || "").slice(0, 16384).split(/\r?\n/)
+  for (var line of lines) {
+    if (!/^\s*(?:[#;]|\/\/|$)/.test(line)) break
+    var hint = /^\s*#!raw-url\s*=\s*(\S+)\s*$/i.exec(line)
+    var canonical = hint && safe.exec(hint[1])
+    if (link && canonical && canonical[2] && canonical[1].toLowerCase() == link[1].toLowerCase()) return canonical[0]
+  }
+  return link0
+}
+
 function ModuleScriptURL(path) {
   if (!remoteResource || !(version >= 991) || !/^\.\.?\//.test(path) || /[\s\x00-\x1f\x7f<>"\\]/.test(path)) return path
-  var base = /^(https?:\/\/[^/?#@\\\s]+)(\/[^?#\\\s]*)?(?:[?#]|$)/i.exec(responseURL || link0)
+  if (moduleBase === undefined) moduleBase = ModuleScriptBase()
+  var base = /^(https?:\/\/[^/?#@\\\s]+)(\/[^?#\\\s]*)?(?:[?#]|$)/i.exec(moduleBase)
   if (!base || /[,<>"]/.test(base[0])) return path
   var parts = (base[2] || "/").split("/")
   parts.pop()
@@ -3543,7 +3900,7 @@ function IgnoreScriptRuntimeOption(key) {
 
 function LoonScriptRewrite(phase, pattern, url, options) {
   var enabled = NodeBool(options.enable ?? options.enabled, true)
-  if (!enabled && !moduleIssues) return ""
+  if (!enabled && !moduleIssues && !preserveDisabled) return ""
   if (Object.keys(options).some(key => !IgnoreScriptRuntimeOption(key) &&
       !/^(?:enable|enabled|tag|img[-_]url|script-path|requires[-_]body|debug)$/.test(key)) || NodeBool(options.debug, false)) {
     NodeInvalid("无法等价保留 Loon 脚本参数或运行选项")
@@ -3709,7 +4066,7 @@ function SurgeHTTPScript(row, original, note, report) {
     if (!phase || !pattern || !path || /[\s\x00-\x1f\x7f]|^["']|["']$/.test(pattern) ||
         /[\s\x00-\x1f\x7f<>"']/.test(path)) NodeInvalid("Surge 脚本缺少可用的 URL 正则或脚本地址")
     var enabled = NodeBool(options.enabled ?? options.enable, true)
-    if (!enabled && !moduleIssues) return []
+    if (!enabled && !moduleIssues && !preserveDisabled) return []
     var body = NodeBool(options["requires-body"], false)
     var converted = RuleNoteJoin(note, pattern + " url script-" + phase + "-" + (body ? "body" : "header") + " " + path)
     if (!enabled) return [RuleNoteMap(converted, body => body.replace(" url ", " -url "))]
@@ -3777,6 +4134,14 @@ function SGMD2QX(subs, failures, raw) {
 }
 
 //Rewrite过滤，使用+连接多个关键词(逻辑"或"):in 为保留，out 为排除
+function DisabledRewrite(row) {
+  // 只转换原生 url 分隔符。url-and-header 无已确认的禁用语法，绝不能丢掉请求头条件。
+  return RuleNoteMap(row, body => {
+    var action = /^(\S+)[ \t]+-?url[ \t]+(\S+.*)$/i.exec(body)
+    return action ? action[1] + " -url " + action[2] : ""
+  })
+}
+
 function Rewrite_Filter(subs, Pin, Pout, report) {
     var Nlist = [];
     var noteK = ["//", "#", ";"];
@@ -3786,7 +4151,7 @@ function Rewrite_Filter(subs, Pin, Pout, report) {
     for (var i = 0; i < subs.length; i++) {
         var noteParts = RuleNoteSplit(subs[i].trim());
         subi = noteParts.body;
-        if (moduleIssues && /^\S+\s+-url\s+\S+/.test(subi)) {
+        if ((moduleIssues || preserveDisabled) && /^\S+\s+-url\s+\S+/.test(subi)) {
             Nlist.push(subs[i])
             continue
         }
@@ -3801,7 +4166,10 @@ function Rewrite_Filter(subs, Pin, Pout, report) {
                 var inflag = Rcheck(subi, Pin);
                 var outflag = Rcheck(subi, Pout);
                 if (outflag == 1 || inflag == 0) {
-                    dwrite.push(RuleNoteJoin(noteParts.note, /^[a-z][\w-]*\s*,/i.test(subi) ? "-" + subi : subi.replace(" url "," - ").replace(" url-and-header "," - "))); // 混合分流也需禁用，hide=0 不能恢复为有效规则
+                    // 混合分流沿用独立禁用语法；带请求头条件的条目不能简化成短 reject。
+                    var mixed = /^[a-z][\w-]*\s*,/i.test(subi)
+                    if (preserveDisabled && !mixed) dwrite.push(DisabledRewrite(subs[i]))
+                    else dwrite.push(RuleNoteJoin(noteParts.note, mixed ? "-" + subi : subi.replace(" url "," - ").replace(" url-and-header "," - ")))
                 } else if (outflag == 0 && inflag != 0) { //out 未命中 && in 未排除
                     Nlist.push(RuleNoteJoin(noteParts.note, subi));
                 } else if (outflag == 2 && inflag != 0) { //无 out 参数 && in 未排除
@@ -3812,11 +4180,28 @@ function Rewrite_Filter(subs, Pin, Pout, report) {
     }
 
     var beforeRegex = Nlist.length
-    Nlist = FilterRuleRegex(Nlist)
+    var filtered = FilterRuleRegex(Nlist)
+    if (preserveDisabled && (dwrite.length || filtered.length < beforeRegex) &&
+        !filtered.some(row => /\s-?url(?:-and-header)?\s/i.test(RuleNoteBody(row)))) {
+      // 正常筛选仍删除。仅在重写将被全部删空时，按原顺序保留可禁用的规则。
+      var disabled = subs.map(DisabledRewrite).filter(Boolean)
+      if (disabled.length) report.disabledFallback = disabled
+      else if (!filtered.length && subs.some(row => /\surl-and-header\s/i.test(row))) report.noDisabledForm = true
+    }
+    Nlist = filtered
     report.filtered += dwrite.length + beforeRegex - Nlist.length
     var hostname = MergeRewriteHostnames(hostnameRows, report)
     if (hostname) Nlist.push(hostname)
-    return Phide == 1 ? Nlist : [...dwrite, ...Nlist]
+    if (report.disabledFallback) {
+      if (Phide != 1) Nlist = dwrite.filter(row => /^-[a-z][\w-]*\s*,/i.test(RuleNoteBody(row))).concat(Nlist)
+      return report.disabledFallback.concat(Nlist)
+    }
+    if (Phide == 1) return Nlist
+    if (preserveDisabled) {
+      dwrite = dwrite.filter(Boolean)
+      report.filtered -= dwrite.filter(row => /^\S+\s+-url\s+/.test(RuleNoteBody(row))).length
+    }
+    return [...dwrite, ...Nlist]
 }
 
 // 只回退到最后一个星号，不将外部通配符拼成多段贪婪正则。
@@ -6274,6 +6659,7 @@ function RuleNoticeLabel(row) {
   if (filter) return filter[1].toUpperCase()
   var jq = /(?:^|\s)(http-(?:request|response)-jq|(?:request|response)-body-json-(?:jq|del|replace))(?=\s|$)/i.exec(body)
   if (jq) return jq[1].toLowerCase()
+  if (/^\S+\s+-url\s+/.test(body)) return "禁用" + noticeSeparator + RuleNoticeLabel(body.replace(/\s+-url\s+/, " url "))
   var rewrite = /\s(?:url(?:-and-header)?|-)\s+(302|307|reject(?:-200|-dict|-array|-img)?|echo-response|script-(?:echo-response|(?:request|response)-(?:header|body))|(?:request|response)-(?:body|header)|jsonjq-(?:request|response)-body)(?=\s|$)/i.exec(body)
   if (rewrite) return rewrite[1].toLowerCase()
   if (/\bscript-path\s*=/i.test(body)) return "Surge Script"
@@ -6282,7 +6668,7 @@ function RuleNoticeLabel(row) {
 
 function NotifyRuleResult(kind, rows, report, emptyList) {
   var hostnameCount = 0
-  var kept = 0
+  var kept = 0, disabled = kind == "重写" ? disabledWithoutOutput : 0
   var preview = []
   var nonEmptyRows = 0
   for (var i = 0; i < rows.length; i++) {
@@ -6294,14 +6680,14 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
     }
     if (/^hostname\s*=/.test(body)) {
       hostnameCount += body.slice(body.indexOf("=") + 1).split(",").filter(host => host.trim()).length
-    } else if (moduleIssues && /^\S+\s+-url\s+/.test(body)) {
-      report.filtered++
+    } else if ((moduleIssues || preserveDisabled) && /^\S+\s+-url\s+/.test(body)) {
+      disabled++
     } else if (!/^-|^\S+\s+-\s+/.test(body)) {
       kept++
     }
   }
 
-  var hasOutput = kept > 0 || hostnameCount > 0
+  var hasOutput = kept > 0 || hostnameCount > 0 || disabled > 0
   var filteredOut = !hasOutput && (report.filtered > 0 || report.hostnameFiltered > 0)
   var hasResult = hasOutput || emptyList || filteredOut
   var showPreview = preview.length > 0
@@ -6326,8 +6712,10 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
   if (!ShouldNotifyResult(hasResult, skipped, critical, showPreview || (Pcnt && filteredOut))) return
 
   var skipInTitle = hasOutput && skipped > 0
-  var counts = ["保留 " + kept + " 条"]
-  if (report.filtered) counts.push("筛除 " + report.filtered + " 条")
+  var counts = [(disabled ? "启用 " : "保留 ") + kept + " 条"]
+  if (disabled) counts.push("禁用 " + disabled + " 条")
+  var removed = Math.max(0, report.filtered - (report.disabledFallback?.length || 0))
+  if (removed) counts.push("筛除 " + removed + " 条")
   if (skipped && !skipInTitle) counts.push("跳过 " + skipped + " 条")
   if (compatibleCount) counts.push("兼容跳过 " + compatibleCount + " 条")
   if (changed) counts.push("行为变化 " + changed + " 条")
@@ -6422,6 +6810,9 @@ function isQuanXRewrite(content, report) {
       var cnti = originalRewrite.trim()
       var noteParts = RuleNoteSplit(cnti)
       cnti = NativeRewriteSpacing(RuleAlias(noteParts.body))
+      if (preserveDisabled && /^\S+\s+-url\s+/i.test(cnti)) {
+        cnti = cnti.replace(/^(\S+)\s+-url\s+(\S+)/i, (_, pattern, action) => pattern + " -url " + action.toLowerCase())
+      }
       if (!noteParts.note && /^\{#/.test(cnti)) { continue } // 未闭合说明不作为重写正文透传。
       if (!cnti || /^(?:#|;|\/\/)/.test(cnti)) { continue }
       // ⟦2026-09-16 16:36 +08⟧ 注释内的配置区段仅在该注释中有效，不延续到脚本正文。
@@ -6437,7 +6828,7 @@ function isQuanXRewrite(content, report) {
         continue
       }
       if (surgeProfile && !rewriteProfileSection.test(section)) continue
-      if (moduleIssues && /^\S+\s+-url\s+\S+/.test(cnti)) {
+      if ((moduleIssues || preserveDisabled) && /^\S+\s+-url\s+\S+/.test(cnti)) {
         cnt0.push(RuleNoteJoin(noteParts.note, cnti))
         continue
       }
@@ -6494,7 +6885,8 @@ function isQuanXRewrite(content, report) {
       if (redirect) {
         if (redirect.action == "header" || /\s/.test(redirect.pattern)) {
           failures.push({rule: originalRewrite, reason: redirect.action == "header" ?
-            "HEADER 无法等价转换为 Quantumult X 的请求重写" : "重定向正则包含无法表示的空白", critical: true})
+            "HEADER 无法等价转换为 Quantumult X 的请求重写" : "重定向正则包含无法表示的空白",
+            compatibility: version >= 991 && redirect.action == "header", critical: true})
         } else {
           cnt0.push(RuleNoteJoin(noteParts.note, redirect.pattern + " url " + redirect.action + " " + redirect.target))
         }
