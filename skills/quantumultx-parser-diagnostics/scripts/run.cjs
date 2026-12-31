@@ -12,6 +12,8 @@ const root = path.join(__dirname, '..');
 const version = require('../package.json').version;
 const reference = path.join(root, 'assets', 'release-5bf6185.js');
 const pinned = '81d7b5544b8e4a79ea842a87a3310a2a3054da277a5288eecb54a6e029d5a3aa';
+const bundled = path.join(root,'assets','release-3d913fe.js');
+const bundledHash = '9fd430e182a5db03f6f7ee1b0d9e3f741a7794f2814fc92c81adec99564292f9';
 const api = 'https://api.github.com/repos/KOP-XIAO/QuantumultX/contents/Scripts/resource-parser.js?ref=master';
 const digest = b => crypto.createHash('sha256').update(b).digest('hex');
 const options = {offline:'boolean',doctor:'boolean',prepare:'boolean',https:'boolean',help:'boolean',
@@ -33,7 +35,8 @@ function environment() {
     const [major,minor]=process.versions.node.split('.').map(Number);
     return {skillVersion:version,platform:process.platform,arch:process.arch,node:process.versions.node,
         offlineReady:(major>18 || major===18 && minor>=3) && fs.existsSync(path.join(root,'tools','parser_diagnostics.cjs'))
-            && fs.existsSync(reference) && digest(fs.readFileSync(reference))===pinned,
+            && fs.existsSync(reference) && digest(fs.readFileSync(reference))===pinned
+            && fs.existsSync(bundled) && digest(fs.readFileSync(bundled))===bundledHash,
         python:python || null,headerHelperPresent:helperPresent,
         macAppFound:!!app,macBuild:build && /^\d+$/.test(build)?Number(build):null,
         mcp:'not probed'};
@@ -84,9 +87,9 @@ async function run(opts, fetcher=fetchRelease) {
         if(opts[name]!==undefined&&!opts[name].trim()) fail('Empty path argument.');
     }
     if(!opts.candidate||!opts.baseline){
-        if(digest(fs.readFileSync(reference))!==pinned) fail('Invalid offline reference.');
+        if(digest(fs.readFileSync(reference))!==pinned || digest(fs.readFileSync(bundled))!==bundledHash) fail('Invalid offline reference.');
     }
-    const input=JSON.parse(fs.readFileSync(opts.cases || path.join(root,'references','smoke.json'),'utf8'));
+    const input=JSON.parse(fs.readFileSync(opts.cases==='-'?0:opts.cases || path.join(root,'references','smoke.json'),'utf8'));
     if(opts.build) input.build=Number(opts.build);
     const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'qxdiag-input-'));
     const write=(p,data)=>fs.writeFileSync(p,data,{mode:0o600,flag:'wx'});
@@ -94,11 +97,11 @@ async function run(opts, fetcher=fetchRelease) {
         let a=opts.candidate,b=opts.baseline;
         const sources={candidate:'explicit',baseline:'explicit'};
         if(!a||!b){
-            let file=reference,source='bundled-5bf6185';
+            let file=bundled,source='bundled-3d913fe';
             if(!opts.offline){
                 let bytes;
                 try { bytes=await fetcher(); }
-                catch { sources.warning='GitHub unavailable. Using bundled 5bf6185. Current release not confirmed.'; }
+                catch { sources.warning='GitHub unavailable. Using bundled 3d913fe. Current release not confirmed.'; }
                 if(bytes!==undefined){
                     const release=verifyRelease(bytes);
                     file=path.join(tmp,'master.js');
@@ -135,7 +138,7 @@ async function run(opts, fetcher=fetchRelease) {
 }
 async function main(){
     const args=parseArgs({options:Object.fromEntries(Object.entries(options).map(([k,type])=>[k,{type}]))}).values;
-    if(args.help) return console.log('node scripts/run.cjs [--doctor | --offline] [--candidate FILE] [--baseline FILE] [--cases JSON] [--out NEW_DIR] [--build N] [--prepare [--https]]');
+    if(args.help) return console.log('node scripts/run.cjs [--doctor | --offline] [--candidate FILE] [--baseline FILE] [--cases JSON|-] [--out NEW_DIR] [--build N] [--prepare [--https]]');
     console.log(JSON.stringify(args.doctor?environment():await run(args),null,2));
 }
 module.exports={verifyRelease,run};

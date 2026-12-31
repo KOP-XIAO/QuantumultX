@@ -1,0 +1,62 @@
+{
+  "build": 993,
+  "cases": [
+    {
+      "type": "server",
+      "link": "https://fixtures.invalid/s#in=HK+JP&out=JP&extra=a%26b",
+      "content": "trojan=node.invalid:443, password=demo, tag=HK 01\ntrojan=other.invalid:443, password=demo, tag=JP 02"
+    },
+    {
+      "type": "server",
+      "link": "https://fixtures.invalid/b#out=HK",
+      "content": "dHJvamFuPW5vZGUuaW52YWxpZDo0NDMsIHBhc3N3b3JkPWRlbW8sIHRhZz1ISyAwMQp0cm9qYW49b3RoZXIuaW52YWxpZDo0NDMsIHBhc3N3b3JkPWRlbW8sIHRhZz1KUCAwMg=="
+    },
+    {
+      "type": "filter",
+      "link": "https://fixtures.invalid/f#out=ads&hide=0",
+      "content": "# NAME: Demo\n# AUTHOR: Example\nDOMAIN,ads.test,REJECT\nDOMAIN,keep.test,DIRECT"
+    },
+    {
+      "type": "server",
+      "link": "https://fixtures.invalid/s#out=JP",
+      "content": "trojan=node.invalid:443, password=demo, tag=HK 01\ntrojan=other.invalid:443, password=demo, tag=JP 02",
+      "panelSource": "missing"
+    },
+    {
+      "type": "filter",
+      "link": "https://fixtures.invalid/f",
+      "content": "# NAME: Demo\n# AUTHOR: Example\nDOMAIN,ads.test,REJECT\nDOMAIN,keep.test,DIRECT",
+      "panelSource": "missing"
+    },
+    {
+      "type": "filter",
+      "link": "https://fixtures.invalid/f#regex=keep",
+      "content": "# NAME: Demo\n# AUTHOR: Example\nDOMAIN,ads.test,REJECT\nDOMAIN,keep.test,DIRECT"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://fixtures.invalid/r",
+      "content": "^https://example.invalid/echo url echo-response application/json\\r\\nX-Demo: 1 echo-response https://cdn.invalid/file.json"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://fixtures.invalid/l",
+      "content": "^https://example.invalid/echo url echo-response application/json\\r\\nX-Demo: 1 echo-response local.json"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://fixtures.invalid/h",
+      "content": "^https://example.invalid/echo url echo-response application/json\\r\\nX-Demo: 1 echo-response http://cdn.invalid/file.json"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://fixtures.invalid/bad",
+      "content": "^https://example.invalid/echo url echo-response application/json\\r\\nX-Demo: 1 echo-response //cdn.invalid/file.json"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://fixtures.invalid/module",
+      "content": "[Argument]\na = switch,true,tag=示例甲-脚本开关\nb = switch,true,tag=示例乙-脚本开关\n[Rewrite]\n^https://example.invalid/path reject"
+    }
+  ]
+}

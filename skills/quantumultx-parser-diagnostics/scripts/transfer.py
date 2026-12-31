@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
 
@@ -45,16 +46,90 @@ def transfer(url, body=None):
         conn.close()
 
 
+def fingerprint(data):
+    head = data[:512].decode('utf-8', 'replace').splitlines()
+    match = re.search(r'⟦(\d{4}-\d\d-\d\d \d\d:\d\d)⟧', head[1]) if len(head) > 1 else None
+    return dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                stamp=match.group(1) if match else None)
+
+
+def cache_summary(data, file=None):
+    result = fingerprint(data)
+    if file is not None:
+        if not file.is_file():
+            result.update(local=None, sameFile=None, comparison='file-unavailable')
+            return result
+        local = fingerprint(file.read_bytes())
+        same = bool(data) and result['sha256'] == local['sha256']
+        result.update(local=local, sameFile=same if data else None,
+                      comparison='cache-empty' if not data else 'match' if same else 'different')
+    return result
+
+
+def snippet_report(reply, args):
+    # A path is metadata for the offline parser, never a local file to open or a URL to fetch.
+    location = reply['location']
+    source = location.split('#', 1)[0]
+    if (not source.strip() or source.startswith('//') or re.match(r'^[a-z][\w.+-]*:', source, re.I)
+            or source.lower().endswith('.conf') or '..' in source.split('/')
+            or re.search(r'[\x00-\x1f\x7f]|[#&]\s*(?:sfilter|srename)\s*=', location, re.I)):
+        raise ValueError('not a snippet')
+    size = reply['bytes']
+    if type(size) is not int or not 0 <= size <= 4194304:
+        raise ValueError('invalid length')
+    raw = transfer(reply['download_url'])
+    if len(raw) != size:
+        raise ValueError('incomplete')
+    text = raw.decode('utf-8')
+    if re.search(r'[#&]\s*(?:sfilter|srename)\s*=', (text.split('\n', 1)[0]).lstrip('\ufeff \t'), re.I):
+        raise ValueError('embedded script')
+    case = {'type': args.type, 'link': location, 'content': text}
+    with tempfile.TemporaryDirectory(prefix='qx-snippet-') as scratch:
+        report = Path(scratch) / 'report'
+        cmd = ['node', str(Path(__file__).with_name('run.cjs')), '--offline',
+               '--cases', '-', '--out', str(report)]
+        for key in ('candidate', 'baseline'):
+            if getattr(args, key):
+                cmd.extend(['--'+key, str(getattr(args, key))])
+        payload = json.dumps({'build': args.build, 'cases': [case]}, ensure_ascii=False).encode()
+        subprocess.run(cmd, input=payload, capture_output=True, check=True, timeout=80)
+        result = json.loads((report/'report.json').read_text())
+    result['sourceKind'] = 'icloud-snippet'
+    result['commentLines'] = sum(line.lstrip('\ufeff \t').startswith(('#', ';', '//')) for line in text.splitlines())
+    result['sourceBytes'] = size
+    return result
+
+
 def main():
     cli = argparse.ArgumentParser()
-    cli.add_argument('mode', choices=['cache', 'log', 'upload'])
+    cli.add_argument('mode', choices=['cache', 'snippet', 'log', 'upload'])
     cli.add_argument('--job', type=Path)
     cli.add_argument('--approved-sha256')
+    dest = cli.add_mutually_exclusive_group()
+    dest.add_argument('--file', type=Path)
+    dest.add_argument('--icloud', action='store_true')
+    cli.add_argument('--type', choices=['server', 'filter', 'rewrite'])
+    cli.add_argument('--build', type=int)
+    cli.add_argument('--candidate', type=Path)
+    cli.add_argument('--baseline', type=Path)
     args = cli.parse_args()
+    if (args.file or args.icloud) and args.mode != 'cache':
+        cli.error('file comparison is only for cache')
+    if args.mode != 'snippet' and any(v is not None for v in (args.type, args.build, args.candidate, args.baseline)):
+        cli.error('snippet options require snippet mode')
+    if args.mode == 'snippet' and (not args.type or not args.build or args.build < 993):
+        cli.error('snippet needs --type and --build 993 or later')
+    if args.mode in ('cache', 'snippet') and (args.job or args.approved_sha256):
+        cli.error('read-only mode does not take job or upload flags')
     reply = json.load(sys.stdin)
     if args.mode == 'cache':
         data = transfer(reply['download_url'])
-        return dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        local = args.file
+        if args.icloud:
+            local = Path.home() / 'Library/Mobile Documents/iCloud~com~crossutility~quantumult-x/Documents/Scripts/resource-parser.js'
+        return cache_summary(data, local)
+    if args.mode == 'snippet':
+        return snippet_report(reply, args)
     job = args.job
     manifest = json.loads((job / 'manifest.json').read_text())
     if args.mode == 'upload':

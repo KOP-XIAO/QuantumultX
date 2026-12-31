@@ -32,6 +32,19 @@ function cleanRows(arr, types, offline=false) {
                 expect(typeof item[key]==='boolean','comparison flags'); row[key]=item[key];
             }
         }
+        if(offline) {
+            const p=item.panel, view={source:p.source};
+            expect(['unsupported','missing','over-limit','available'].includes(p.source),'panel state');
+            for(const key of ['bytes','groups','infoRows','availableControls','original','estimated']){
+                expect(validCount(p[key])||(['original','estimated'].includes(key)&&p[key]===null),'panel count');
+                view[key]=p[key];
+            }
+            for(const key of ['overview','noSourceHint','localEchoHint','previewMatches','sameAsBaseline']){
+                expect(typeof p[key]==='boolean'||(key==='previewMatches'&&p[key]===null),'panel flag');
+                view[key]=p[key];
+            }
+            row.panel=view;
+        }
         expect(Number.isSafeInteger(item.noticeDelta),'notification delta');
         row.noticeDelta=item.noticeDelta;
         return row;
@@ -46,7 +59,13 @@ function report(m,mode,rows,extra={}) {
             empty:indices(r=>r.status==='done'&&!r.outputLines),
             changed:indices(r=>fields.some(k=>k.startsWith('baseline') && r[k]===false)),
             moreNotices:indices(r=>r.noticeDelta>0),cacheDiff:indices(r=>r.cacheSameOutput===false),
-            panelDiff:indices(r=>r.saveSameOutput===false)
+            panelDiff:indices(r=>r.saveSameOutput===false),
+            ...(mode==='offline'?{
+                panelChanged:indices(r=>r.panel?.sameAsBaseline===false),
+                previewMismatch:indices(r=>r.panel?.previewMatches===false),
+                missingSource:indices(r=>r.panel?.source==='missing'),
+                overLimit:indices(r=>r.panel?.source==='over-limit')
+            }:{})
         },rows};
 }
 // Inject a private fixture transport around the original tool output. Data is never evaluated as JavaScript.
@@ -78,7 +97,7 @@ function boot(jobId,fixtures,remoteKeys,invoke,task,env,log,finish) {
 function prepare([root, candidate, baseline, input, dir, flag],device) {
     expect(root && candidate && baseline && input && dir && (!flag || flag==='--https' && device),'arguments');
     const harness=path.resolve(root,'tools/parser_diagnostics.cjs');
-    const {cases,build=991}=json(input);
+    const {cases,build=993}=json(input);
     expect(Array.isArray(cases) && cases.length && cases.length<=32 && validCount(build),'build and cases');
     const types=cases.map(r=>r.type), fixtures=new Map(),remote=new Set();
     const m={schema:'qx-parser-job/1',jobId:crypto.randomBytes(12).toString('hex'),candidate:version(candidate),
@@ -86,7 +105,10 @@ function prepare([root, candidate, baseline, input, dir, flag],device) {
     for(const r of cases) {
         expect(['server','filter','rewrite'].includes(r.type) && typeof r.link==='string' &&
             !/[#&]\s*(sfilter|srename)\s*=/i.test(r.link),'type, link or embedded script');
-        if(!device) {expect(typeof r.content==='string','offline requires content');continue;}
+        if(!device) {
+            expect(typeof r.content==='string' && [undefined,'missing','available'].includes(r.panelSource),'offline input');
+            continue;
+        }
         const u=new URL(r.link), key=identity(r);
         expect(/^https:\/\//i.test(r.link) && !u.username && !u.password &&
             (!r.user_agent || typeof r.user_agent==='string'),'device HTTPS only');
