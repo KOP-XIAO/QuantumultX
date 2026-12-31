@@ -1,0 +1,4 @@
+interface:
+  display_name: "Quantumult X 解析器诊断"
+  short_description: "离线及设备端对比解析器版本、UA、模块参数与重写缓存差异"
+  default_prompt: "请用 $quantumultx-parser-diagnostics 检查候选版与发布版的差异，先离线验证，设备执行前确认范围。"

@@ -1,0 +1,66 @@
+{
+  "build": 991,
+  "cases": [
+    {
+      "type": "rewrite",
+      "link": "https://demo.invalid/a",
+      "content": "#!arg switch Ads=true\n{{{Ads}}}^https://demo.invalid/ad url reject"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://demo.invalid/a#arg.Ads=false",
+      "content": "#!arg switch Ads=true\n{{{Ads}}}^https://demo.invalid/ad url reject"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://demo.invalid/a#out=ad",
+      "content": "#!arg switch Ads=true\n{{{Ads}}}^https://demo.invalid/ad url reject"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://demo.invalid/a#out=ad&ntf=1",
+      "content": "#!arg switch Ads=true\n{{{Ads}}}^https://demo.invalid/ad url reject"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://demo.invalid/a#hide=1&cnt=&ntf=",
+      "content": "#!arg switch Ads=true\n{{{Ads}}}^https://demo.invalid/ad url reject"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://demo.invalid/stash",
+      "content": "arguments-version: 1\narguments:\n  zone: {type: input, required: true}\ndns:\n  nameserver:\n    - 'https://${args.zone}.invalid/dns'\nhttp:\n  url-rewrite:\n    - '^https://example.invalid/ad - reject'"
+    },
+    {
+      "type": "rewrite",
+      "link": "https://demo.invalid/item.lpx",
+      "content": "[Rewrite]\nrequest if ${url} ~= /ads/i then reject(404)"
+    },
+    {
+      "type": "server",
+      "link": "https://demo.invalid/nodes",
+      "content": "trojan=demo1.invalid:443, password=fixture, tag=Demo1\ntrojan=demo2.invalid:443, password=fixture, tag=Demo2"
+    },
+    {
+      "type": "server",
+      "link": "https://demo.invalid/nodes#out=Demo2",
+      "content": "trojan=demo1.invalid:443, password=fixture, tag=Demo1\ntrojan=demo2.invalid:443, password=fixture, tag=Demo2"
+    },
+    {
+      "type": "server",
+      "link": "https://demo.invalid/nodes",
+      "user_agent": "ExampleClient/2",
+      "content": "trojan=demo3.invalid:443, password=fixture, tag=Demo3"
+    },
+    {
+      "type": "filter",
+      "link": "https://demo.invalid/filter",
+      "content": "DOMAIN-SUFFIX,example.invalid,DIRECT\nIP-CIDR,192.0.2.0/24,REJECT,no-resolve"
+    },
+    {
+      "type": "server",
+      "link": "https://demo.invalid/unknown",
+      "content": "Unknown subscription format"
+    }
+  ]
+}

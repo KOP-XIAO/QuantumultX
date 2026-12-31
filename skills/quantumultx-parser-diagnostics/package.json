@@ -1,0 +1,8 @@
+{
+  "name": "quantumultx-parser-diagnostics",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Quantumult X resource parser diagnostics",
+  "engines": { "node": ">=18.3" },
+  "scripts": { "test": "node scripts/check.cjs" }
+}
