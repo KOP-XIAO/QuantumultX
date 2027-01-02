@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2027-01-01 22:25⟧
+☑️ 资源解析器 ©𝐒𝐡𝐚𝐰𝐧  ⟦2027-01-02 10:39⟧
 ----------------------------------------------------------
 🛠 发现 𝐁𝐔𝐆 请反馈: https://t.me/ShawnKOP_Parser_Bot
 ⛳️ 关注 🆃🅶 相关频道: https://t.me/QuanX_API
@@ -56,7 +56,7 @@
   ❖ sort=IEPL<IPLC<BGP , 靠后排序
 ⦿ info=1, 开启通知提示机场 ✈️ 流量信息(如有提供);
   ❖ SIP008 订阅的已用和剩余流量可随解析结果回传，也可用 info=1 查看
-⦿ flow=2022-06-02:1000:54, 到期日:总流量:已用量（GB）。无流量响应头时，自动从订阅提示中读取流量和到期日。
+⦿ flow=2022-06-02:1000:54, 到期日:总流量:已用量（GB）。手填优先，缺少的流量或日期由响应头、订阅数据或订阅提示补充。
 ⦿ 占位符，可用于 rename/replace 等操作
   ❖ $type0～$type8 用于插入节点类型标签，支持 HY2 和 MIERU。$type 与 $type8 同义
     ∎ rename=@|$type2
@@ -93,11 +93,15 @@
 ⦿ dst=rewrite/filter，分别为将 𝐦𝐨𝐝𝐮𝐥𝐞&𝗿𝘂𝗹𝗲-𝘀𝗲𝘁 转换成 重写/分流;
   ❖ ⚠️ 默认将 𝐦𝐨𝐝𝐮𝐥𝐞 转换到重写, 𝗿𝘂𝗹𝗲-𝘀𝗲𝘁 转成分流
   ❖ 需要转换拒绝类 url-regex 时，将资源添加到重写；build 844+ 可同时保留分流规则。
-  ❖ ⚠️ 把 𝐦𝐨𝐝𝐮𝐥𝐞 中的分流规则转换时, 必须要加 dst=filter
+  ❖ 将模块作为分流资源添加即可提取规则，识别有误时可指定 dst=filter
 ⦿ cdn=1, 将 github 脚本的地址转换成免翻墙 fastly.jsdelivr.net/gh
 ⦿ fcr=1/2/3, 为分流规则添加 force-cellular/multi-interface/multi-interface-balance 参数，强制移动数据/混合数据/负载均衡
 ⦿ via=接口, 为分流规则添加 via-interface 参数, 0 表示 via-interface=%TUN%
-⦿ relay=中转策略名, 将落地订阅作为分流添加，按服务器地址生成去重的 host、ip-cidr、ip6-cidr 规则。目标网站分流另设 via=0
+⦿ 代理链的路径为 本机 → 中转节点 → 落地节点 → 目标网站
+  ① 在「添加节点 → URI」粘贴 落地订阅地址#relay=香港中转&tag=示例，点按通知确认添加落地节点和中转规则。tag 只标记这对资源，不创建策略组。
+  ② relay 填已有中转节点或策略组名。中转规则按落地服务器地址去重，请关闭这份分流的「策略偏好」。
+  ③ 在目标网站的分流中指定实际落地节点或策略组并启用代理链，如 #policy=美国住宅&via=0。
+  手动添加时，同一订阅分别添加到节点和分流。节点入口忽略 relay，只有分流这份需要填写中转策略。
 
 3⃣️ 其他参数
 ⦿ build 921+ 的远程 HTTP(S) 资源可用 UA=1，以 Shadowrocket 的 User-Agent 重拉一次
@@ -108,7 +112,7 @@
   ❖ 𝘀𝗲𝗿𝘃𝗲𝗿/𝗿𝗲𝘄𝗿𝗶𝘁𝗲/𝗳𝗶𝗹𝘁𝗲𝗿 默认提示跳过及异常。ntf=0 仅关键提醒，ntf=1 显示结果汇总
   ❖ 节点订阅设置 ntf=0 后，已导入节点时静默跳过不支持的协议，全部导入失败仍提醒
   ❖ 未导入条目按原因归组，每组最多显示三条原始 URI 或规则
-  ❖ cnt=1 高于 ntf。节点显示完整保留列表，重写和分流附规则类型预览
+  ❖ cnt=1 高于 ntf。节点订阅和中转规则会列出保留节点的完整配置，可能含密码。普通重写和分流显示规则预览
   ❖ dbg=1 或 type=X 在已有横幅上补充输入格式
 ⦿ sfilter/srename 通过资源链接或路径的 #参数 设置，脚本须为每个输入节点返回一项结果
 ⦿ 重写资源 build 991+ 若重定向后相对脚本路径变化，可用 script-base=https%3A%2F%2Fcdn.example.com%2Fm%2F 固定脚本目录
@@ -136,7 +140,47 @@ $parser.hashSchema = function () {
   // 原生入口不带参数。uiToHash 只需完整字段定义，保存时不必重新扫描节点或分流。
   var saving = arguments[0] === "save";
   var previewHash = arguments[0] === "preview" ? arguments[1] || "" : null;
-  if (arguments[0] === "helpers") return {FlowExpiry, FlowTagFields, flow, HostsBlockRows, NodeHostname, IsIPv4, IsBareIPv6, regionFlag, regionCode, protocolNames, sourceArguments, argumentValues};
+  if (arguments[0] === "helpers") return {fileSettings, FlowExpiry, FlowTagFields, flow, HostsBlockRows, NodeHostname, IsIPv4, IsBareIPv6, regionFlag, regionCode, protocolNames, sourceArguments, argumentValues};
+  var resource = typeof $resource === "undefined" || !$resource ? {} : $resource;
+  var resourceType = String(resource.type || "").toLowerCase();
+  var build = typeof $environment === "object" && $environment ?
+    Number(String($environment.version || "").split("build")[1]) : NaN;
+  if (arguments[0] === "local") return fileSettings(resource, build, arguments[1]);
+  var grouped = build >= 992;
+  // 只有面板首次编辑的本地路径才写入 local=1。手写路径沿用整组覆盖。
+  function fileSettings(res, build, hash) {
+    var link = res && res.link;
+    if (!link || /^https?:\/\//i.test(link)) return null;
+    var raw = hash == null ? link.slice(link.indexOf("#") + 1) : hash;
+    if (!link.includes("#") && hash == null) raw = "";
+    if (build >= 951 && (link.includes("#") || raw) && !/(?:^|&)local=1(?:&|$)/.test(raw)) return null;
+    if (!(build >= 951)) raw = "";
+    var first = typeof res.content === "string" ? /^[^\n]*/.exec(res.content)[0].trim() : "";
+    var parts = /^#[ \t]*(?:[a-z][\w-]*|arg\.[^=&\r\n]+)=/i.test(first) ?
+      first.slice(1).trimStart().split("&") : [];
+    var remove = new Set(), path = [];
+    function canonical(k) {
+      if (k === "tls-verification") return "cert";
+      if (k.startsWith("arg.")) {
+        try { return "arg." + encodeURIComponent(decodeURIComponent(k.slice(4))); } catch (e) {}
+      }
+      return k;
+    }
+    for (var pair of raw.split("&")) {
+      if (!pair || pair === "local=1") continue;
+      if (pair.startsWith("local-off=")) {
+        pair.slice(10).split("+").filter(Boolean).forEach(k => remove.add(canonical(k)));
+      } else path.push(pair);
+    }
+    var shadowed = new Set(path.map(p => canonical(p.split("=",1)[0].trim())));
+    var inherited = parts.filter(p => {
+      var key = canonical(p.split("=",1)[0].trim());
+      if (raw && (key === "sfilter" || key === "srename")) return false;
+      return key && !shadowed.has(key) && !remove.has(key);
+    });
+    return {first:parts, path, remove, inherited, merged:path.concat(inherited).join("&")};
+  }
+
   function HostsBlockRows(text) {
     if (!/^[ \t]*(?:0\.0\.0\.0|127\.0\.0\.1|::)[ \t]+\S/m.test(text)) return
     var result = [], mapped = new Set()
@@ -530,7 +574,7 @@ $parser.hashSchema = function () {
     return /#!arg(?:[ \t]|uments[ \t]*=)|^[ \t]*\[[ \t]*argument[ \t]*\]/im.test(head) ||
       !server && /^arguments-version:[ \t]*1[ \t]*(?:#.*)?$/m.test(head);
   }
-  function sourceArguments(text, server, link, preview, forcePolicy) {
+  function sourceArguments(text, server, link, preview, forcePolicy, definitionsOnly) {
     if (!(text.includes("{{{") || text.includes("${")) || !hasSourceArgs(text,server)) return;
     var header = text.slice(0,16384).replace(/^\uFEFF/,"");
     if (text.length > 16384 && text[16384] !== "\n") header = header.slice(0,Math.max(0,header.lastIndexOf("\n")));
@@ -554,9 +598,11 @@ $parser.hashSchema = function () {
     }
     var items = _moduleItems(stash ? header : declarations.join("\n"),hints,stash);
     if (!items.length) return;
+    // 保存只需要声明与默认值，避免再次替换整份订阅或分流。
+    if (definitionsOnly) return {items};
     var args = argumentValues(items,link,true);
     var surgeRules = !server && !stash && items.some(it => it.binding.source === "surge");
-    var section = "", disabled = 0, enabled = 0, error = "", used = new Set();
+    var section = "", disabled = 0, enabled = 0, error = "", policyError = "", used = new Set();
     var budget = Math.max(1048576, text.length * 2);
     // 只接受与声明来源匹配的引用。Loon 的运行时变量和 Stash 的其它配置段保持原样。
     function lookup(token) {
@@ -654,10 +700,15 @@ $parser.hashSchema = function () {
             });
             row = head + row.slice(rule[0].length);
           }
-          var slot = /^(["']?)(\{\{\{[^{}]+\}\}\}|\$\{[^{}\s]+\})\1(?=\s*(?:,|$|[#;]|\/\/|['"]\s*(?:#|$)))/.exec(row.slice(head.length));
-          if (slot) {
-            start = head.length + slot[1].length;
-            end = start + slot[2].length;
+          // 只展开策略字段，保留策略前后缀、尾项与注释。
+          var policyPart = row.slice(head.length);
+          var quoted = /^["']/.test(policyPart);
+          var slot = quoted ? /^(["'])([^,"'#;\r\n]*)\1\s*(?=,|$|[#;]|\/\/)/.exec(policyPart) :
+            /^[^,"'#;\r\n]*?(?=,|$|[#;]|\/\/|['"]\s*(?:#|$))/.exec(policyPart);
+          var template = slot && (quoted ? slot[2] : slot[0]);
+          if (template && /\{\{\{|\$\{/.test(template)) {
+            start = head.length + (quoted ? 1 : 0);
+            end = start + template.length;
             policy = true;
           }
         } else if (!gate || !/^(?:(?:host|domain)(?:-keyword|-suffix|-wildcard)?|ip-cidr6?|ip6-cidr|geoip|ip-asn)\s*,/i.test(row)) return line;
@@ -676,7 +727,11 @@ $parser.hashSchema = function () {
           if (arg.error || value.length > 256 || /[,;{}]|node_(?:type|emoji|tag|index)_prefix/i.test(value) ||
               policy && (!value.trim() || /[#="'\\]|(?:^|\s|:)\/\//.test(value) || stash && /:\s/.test(value))) {
             // 无默认策略的声明可以由用户补填，单行缺值交给规则转换器，避免拖累其它条目。
-            if (!off && (!policy || arg.explicit && !forcePolicy)) error ||= arg.error || "请检查「"+arg.label+"」的填写内容";
+            if (!off && (!policy || arg.explicit && !forcePolicy)) {
+              var reason = arg.error || "请检查「"+arg.label+"」的填写内容";
+              if (policy) policyError ||= reason;
+              else error ||= reason;
+            }
             return token;
           }
           if (uri) value = encodeURIComponent(value);
@@ -712,10 +767,14 @@ $parser.hashSchema = function () {
         }
       }
     }
-    return {items,output,disabled,error,empty};
+    return {items,output,disabled,error,policyError,empty};
   }
 
   // 992+ 只整理面板副本。原声明仍按作者顺序供正文替换和校验使用。
+  function editableArgument(item) {
+    // 只有一个值时作为常量参与替换。原始绑定仍可用于解析和透传。
+    return item.type !== "select" || item.options.length >= 2;
+  }
   function _moduleGroups(items) {
     var switches = [], groups = new Map(), rest = [], sections = [];
     var counts = new Map(), apps = new Set();
@@ -791,18 +850,18 @@ $parser.hashSchema = function () {
       var quick = [];
       if (server) {
         var order = map => Array.from(map).sort((a,b) => b[1]-a[1]);
-        var regions = order(data.regions).slice(0,64).map(([flag,n]) => {
+        var regions = order(data.selectable || data.regions).slice(0,64).map(([flag,n]) => {
           var value = regionCode(flag);
           return {label:flag+" "+value+" ｜ "+n+" 条",value};
         });
-        var kinds = order(data.counts).filter(([label]) => !data.hints.has(label))
+        var kinds = order(data.available || data.counts).filter(([label]) => !data.hints.has(label))
           .map(([label,n]) => ({label:label+" ｜ "+n+" 条",value:label.toLowerCase()}));
-        if (regions.length > 1 || /[#&]node-region=[A-Z]{2}(?:&|$)/.test(fragment)) quick.push(selector("node-region","保留地区","按原节点名称中的旗帜或地区简称筛选，和其他筛选同时生效。",regions));
-        if (kinds.length > 1 || /[#&]node-protocol=[a-z0-9-]{1,16}(?:&|$)/.test(fragment)) quick.push(selector("node-protocol","保留协议","按转换后的节点协议筛选，在改名和编号前执行。",kinds));
+        if (regions.length > 1 || /[#&]node-region=[A-Z]{2}(?:&|$)/.test(fragment)) quick.push(selector("node-region","保留地区","按原节点名称中的旗帜或地区简称筛选，和其他筛选同时生效。",regions,fragment));
+        if (kinds.length > 1 || /[#&]node-protocol=[a-z0-9-]{1,16}(?:&|$)/.test(fragment)) quick.push(selector("node-protocol","保留协议","按转换后的节点协议筛选，在改名和编号前执行。",kinds,fragment));
       } else {
         var policies = Array.from(data.originalPolicies);
         if (policies.length > 1 && !/[#&]policy=/.test(link)) {
-          quick.push(selector("pick-policy","选用已有策略","保存为统一策略 policy。手填的统一策略优先。",policies.map(value => ({label:value,value}))));
+          quick.push(selector("pick-policy","选用已有策略", (via === "0" ? "从原规则中选一个落地策略，手填的 policy 优先。" : "保存为统一策略 policy。手填的统一策略优先。"),policies.map(value => ({label:value,value}))));
         }
       }
       if (quick.length) {
@@ -816,12 +875,75 @@ $parser.hashSchema = function () {
     var link = String(resource.link || "");
     var fragment = link.includes("#") ? link.slice(link.indexOf("#")) : "";
     var server = resourceType === "server";
-    if (server && build >= 993 && (/[#&]del=1(?:&|$)/.test(fragment) ||
-        !/^https?:\/\//i.test(link) && !link.includes("#") && typeof text === "string" && /[#&]del=1(?:&|$)/.test(/^[^\n]*/.exec(text)[0].trim()))) {
-      schema.sections[0].items.push({type:"switch",key:"del",label:"删除重名节点",onValue:"1",offValue:"",
+    var localParams = fileSettings(resource,build,previewHash);
+    if (resourceType === "filter" && previewHash !== null) fragment = "#" + previewHash;
+    if (localParams) fragment = "#" + localParams.merged;
+    var relaySource = resourceType === "filter" && /(?:^#|&)relay=[^&]+/.test(fragment);
+    if (relaySource) {
+      server = true;
+      // 不生效的分流参数仍通过 unknown 原样保留，移除 relay 后可再次编辑。
+      var inactive = new Set(["policy","pset","fcr","via","hide","dst","pick-policy"]);
+      schema.sections = schema.sections.map(group =>
+        Object.assign({},group,{items:group.items.filter(it => !inactive.has(it.key))})).filter(g => g.items.length);
+      // 中转规则按节点处理。只调整说明，保留参数、候选值与序列化方式。
+      schema.sections[0] = _nodeFilterGroup();
+      for (var group of schema.sections) for (var item of group.items) {
+        if (item.key === "cnt") {
+          item.label = "落地节点明细";
+          item.description = "cnt=1 会在通知中列出保留节点的完整配置，可能含密码。此设置优先于 ntf。";
+        } else if (item.key === "ntf") {
+          item.description = "用 ntf 设置通知。正常生成中转规则或筛选无匹配时，默认静默。";
+        } else if (item.key === "replace") {
+          item.description = "用 replace 替换节点配置，再按替换后的地址生成中转规则。" + replaceHelp;
+          item.placeholder = "old.example@new.example";
+        } else if (item.key === "type") {
+          item.description = "生成中转规则时，请将来源格式 type 保持为「自动识别」。";
+        }
+      }
+      if (build >= 993) {
+        var routing = schema.sections.find(g => g.items.some(it => it.key === "relay"));
+        routing.title = "🔗 代理链 · 中转规则";
+        var hop = routing.items.find(it => it.key === "relay");
+        if (previewHash !== null) hop.label = "中转策略";
+        hop.description = "relay 填已有中转节点或策略组名。请关闭本资源的「策略偏好」，避免覆盖中转策略。";
+        if (/(?:^#|&)(?:policy|pset|via)=[^&]+/.test(fragment)) {
+          hop.description += "\n生成中转规则时，原有的分流策略和接口参数不生效。移除 relay 后可再次编辑。";
+        }
+        var settings = schema.sections.find(g => g.items.some(it => it.key === "UA"));
+        if (settings) {
+          var agent = settings.items.find(it => it.key === "UA");
+          Object.assign(agent, _userAgentItems(true)[0]);
+        }
+      }
+    } else if (resourceType === "filter" && build >= 993) {
+      // 开关仅用于面板，保留手填的其他接口。已有自定义接口时不提供竞争开关。
+      var via = /(?:^#|&)via=([^&]*)/.exec(fragment)?.[1];
+      var policyGroup = schema.sections.find(g => g.items.some(it => it.key === "policy"));
+      var network = schema.sections.find(g => g.items.some(it => it.key === "via"));
+      if (!via || via === "0") {
+        var toggle = {type:"switch",key:"use-relay",label:"启用代理链",
+          onValue:"1",offValue:"",value:true,
+          description:"先添加中转规则，再把「统一策略」设为落地节点或策略组。开启后写入 via=0。"};
+        policyGroup.items.splice(1,0,toggle);
+        if (via === "0") {
+          policyGroup.title = "🔗 代理链 · 目标分流";
+          var exit = policyGroup.items.find(it => it.key === "policy");
+          exit.label = "落地策略";
+          exit.placeholder = "已有落地节点或策略组";
+          exit.description = "policy 填实际落地节点或策略组名。留空沿用原策略，来源无策略时用 Shawn。";
+          toggle.description = "落地节点的地址需命中中转规则。关闭仅移除 via=0，保留落地策略。";
+          // 仅隐藏添加页中的重复入口。回填和首行继承仍按原始 via 处理。
+          if (!saving && previewHash === null) network.items = network.items.filter(it => it.key !== "via");
+        }
+      } else {
+        network.items.find(it => it.key === "via").description = "当前用 via 指定接口。移除此项并保存后，可在「分流策略」中启用代理链。";
+      }
+    }
+    if (server && build >= 993 && !relaySource) {
+      schema.sections[0].items.push({type:"switch",key:"del",label:"同名仅留首条",onValue:"1",offValue:"",
         description:"用 del=1 按最终名称去重，同名仅保留第一条。"});
     }
-    if (server && build >= 993 && !saving && /[#&]node-(?:region|protocol)=/.test(fragment)) {
+    if (server && build >= 993 && /[#&]node-(?:region|protocol)=/.test(fragment)) {
       // 原文缺失、超限或协议消失后，已有筛选仍可在主页撤销。
       addSelectors({regions:new Map(),counts:new Map(),hints:new Set()});
     }
@@ -840,33 +962,27 @@ $parser.hashSchema = function () {
         }
       }
       var current = previewHash === null ? link : link.split("#",1)[0] + "#" + previewHash;
-      // relay 的输入是节点订阅。面板保存时也按节点语法读取开关及名称参数。
-      var params = current.includes("#") ? current.slice(current.indexOf("#")) :
-        !/^https?:\/\//i.test(current) ? /^[^\n]*/.exec(text)[0].trim() : "";
-      var relaySource = !server && params.startsWith("#") && /[#&]relay=[^&]+/.test(params);
-      var own = sourceArguments(text,server || relaySource,current,true);
+      if (localParams && localParams.merged) current = link.split("#",1)[0] + "#" + localParams.merged;
+      var own = sourceArguments(text,server,current,true,false,saving);
       if (own) {
         schema.version = 2;
-        schema.sections.unshift({type:"group",title:server || relaySource ? "🧩 订阅设置" : "🧩 分流设置",items:own.items});
+        schema.sections.unshift({type:"group",title:server || relaySource ? "🧩 订阅设置" : "🧩 分流设置",items:own.items.filter(editableArgument)});
         Object.defineProperty(schema,"bindings",{value:own.items});
         Object.defineProperty(schema,"moduleGroupCount",{value:1});
         text = own.output;
       }
-      if (saving || (relaySource && own)) return schema;
+      if (saving) return schema;
       var data = _inspectSource(text, server);
       if (own) { data.disabled = own.disabled; data.preview = null; }
       if (!data.total && !data.header && !data.hints.size) return schema;
       var hidden = new Set();
-      var localParams = !/^https?:\/\//i.test(link) && !link.includes("#") && /^\s*#[ \t]*[a-z][\w-]*=/i.test(text);
-      if (data.total && !data.partial && !localParams) {
-        if (server) {
-          if (!data.counts.has("VMess")) hidden.add("aead");
-          if (!data.counts.has("SS") && !data.counts.has("SSR")) hidden.add("uot");
-          if (data.plain) { hidden.add("cert"); hidden.add("alpn"); }
-        } else {
-          // 纯域名也可按域名做 pset 映射。relay 只用于以节点订阅生成分流的场景。
-          hidden.add("relay");
-        }
+      if (relaySource) data.relay = true;
+      var firstParams = !/^https?:\/\//i.test(link) && !link.includes("#") && /^\s*#[ \t]*[a-z][\w-]*=/i.test(text);
+      // 混合配置可同时含节点与规则，识别出分流不应隐藏手动 relay 入口。
+      if (server && data.total && !data.partial && !firstParams) {
+        if (!data.counts.has("VMess")) hidden.add("aead");
+        if (!data.counts.has("SS") && !data.counts.has("SSR")) hidden.add("uot");
+        if (data.plain) { hidden.add("cert"); hidden.add("alpn"); }
       }
       if (link.includes("#")) {
         for (var pair of link.slice(link.indexOf("#") + 1).split("&")) {
@@ -890,6 +1006,7 @@ $parser.hashSchema = function () {
   function _inspectSource(text, server) {
     var data = {total:0, counts:new Map(), regions:new Map(), policies:new Map(), info:0, flow:{},
       plain:true, partial:false, originalPolicies:new Set(), preview:[], header:"", format:"", otherPolicies:0, hints:new Set()};
+    if (server) { data.available = new Map(); data.selectable = new Map(); }
     var formats = new Set(), wrapped = false, limit = 30000;
     var plan = server && flow();
     // 只有回填时才统计去重。添加页和无关键词的主页不建立逐行索引。
@@ -897,6 +1014,7 @@ $parser.hashSchema = function () {
       !previewHash && !/^https?:\/\//i.test(resource.link || "") && /^\s*#\w+=/.test(text));
     if (!hasKeywords) data.preview = null;
     var ruleKeys = !server && hasKeywords ? new Set() : null;
+    var destinations = ruleKeys && new Set();
     function count(map, key) { map.set(key, (map.get(key) || 0) + 1); }
     function unquote(s) { return s.trim().replace(/^(["'])(.*)\1$/, "$2"); }
     function displayName(raw) {
@@ -927,7 +1045,8 @@ $parser.hashSchema = function () {
       var key = typeof kind === "string" ? kind.toLowerCase() : "";
       if (!Object.prototype.hasOwnProperty.call(protocols,key)) { data.partial = true; return; }
       var label = protocols[key];
-      if (["TUIC","Hy1","WireGuard","Tailscale"].includes(label)) {
+      if (["TUIC","Hy1","WireGuard","Tailscale"].includes(label) ||
+          label === "Hy2" && build < 965 || label === "mieru" && build < 968) {
         data.hints.add(label); data.partial = true;
         if (label === "Tailscale") return;
       }
@@ -935,7 +1054,11 @@ $parser.hashSchema = function () {
       formats.add(source);
       data.total++;
       if (!plain || !["SS","SSR","HTTP","SOCKS5"].includes(label)) data.plain = false;
-      if (typeof name !== "string" || !name || name.length > 512) { data.preview = null; return; }
+      if (typeof name !== "string" || !name || name.length > 512) {
+        if (!data.hints.has(label)) count(data.available,label);
+        data.preview = null;
+        return;
+      }
       if (data.preview) data.preview.push(name);
       var tag = name.trim().replace(/^[^\p{L}\p{N}]+/u, "");
       if (/流量|剩[余餘]|[到过過]期|有效期|traffic|bandwidth|data|expir/i.test(tag) && plan.read(name) ||
@@ -945,6 +1068,10 @@ $parser.hashSchema = function () {
       }
       var flag = regionFlag(name);
       if (flag) count(data.regions,flag);
+      if (!data.hints.has(label)) {
+        count(data.available,label);
+        if (flag) count(data.selectable,flag);
+      }
     }
     function nodeLine(line) {
       if (hasKeywords && /[?&](?:type|network|transport)=(?:grpc|h2|httpupgrade|xhttp|splithttp|kcp|quic)(?:[&#]|$)/i.test(line)) data.uncertain = true;
@@ -1024,6 +1151,11 @@ $parser.hashSchema = function () {
       if (/^via-interface=/i.test(policy)) policy = "";
       if (fields.length > 3 || /\s+#/.test(row)) data.preview = null;
       var match = unquote(fields[1]);
+      if (destinations && data.preview && !data.duplicates?.has(data.total)) {
+        var identity = key.replace(/^domain(?=-|$)/,"host").replace(/^ip-cidr6$/,"ip6-cidr") + "," + match;
+        if (destinations.has(identity)) data.uncertain = true;
+        destinations.add(identity);
+      }
       formats.add(/^host(?:-|$)/.test(key) ? "Quantumult X" : "规则列表");
       if (/^(?:host|domain)(?:-suffix|-keyword|-wildcard)?$/.test(key)) rule("域名",policy,match);
       else if (/^(?:ip-cidr6?|ip6-cidr|geoip|ip-asn)$/.test(key)) rule("IP",policy,match);
@@ -1044,7 +1176,7 @@ $parser.hashSchema = function () {
       if (server) {
         var list = Array.isArray(obj) ? obj : obj.proxies || obj.servers || obj.outbounds;
         if (!Array.isArray(obj)) for (var k of Object.keys(obj)) metadata(k,obj[k]);
-        if (!list && obj.ps && obj.add) list = [obj];
+        if (!list && obj.id && obj.add) list = [obj];
         if (obj["proxy-providers"] && typeof obj["proxy-providers"] === "object") {
           list = Array.isArray(list) ? list.slice() : [];
           for (var provider of Object.values(obj["proxy-providers"])) {
@@ -1057,7 +1189,7 @@ $parser.hashSchema = function () {
         for (var entry of list) {
           if (typeof entry === "string") { nodeLine(entry); continue; }
           if (!entry || typeof entry !== "object") { data.partial = true; continue; }
-          var kind = entry.type || entry.protocol || (entry.add && entry.id ? "vmess" : entry.method ? "ss" : "");
+          var kind = entry.add && entry.id && !entry.protocol ? "vmess" : entry.type || entry.protocol || (entry.method ? "ss" : "");
           if (obj.outbounds && /^(direct|freedom|reject|block|blackhole|dns|selector|urltest)$/i.test(kind)) continue;
           if (/(?:grpc|xhttp|quic|kcp|httpupgrade)/i.test(entry.network || entry.streamSettings?.network || "")) data.uncertain = true;
           node(kind,entry.name || entry.ps || entry.remarks || entry.tag, obj.proxies || obj["proxy-providers"] ? "Clash / Stash" :
@@ -1237,7 +1369,7 @@ $parser.hashSchema = function () {
           continue;
         }
         if (yaml && /^(payload|rules):\s*(?:#.*)?$/i.test(raw)) { area = "rules"; continue; }
-        if (area && !(server ? /^(proxy|server_local)$/ : /^(rule|rules|filter_local)$/).test(area)) continue;
+        if (area && !(server ? /^(proxy|server_local)$/ : /^(rule|rules|filter|filter_local)$/).test(area)) continue;
         if (line.length > 8192) { data.partial = true; continue; }
         if (server) nodeLine(line);
         else ruleLine(line);
@@ -1263,8 +1395,8 @@ $parser.hashSchema = function () {
     }
   }
 
-  function selector(key,label,description,options) {
-    var current = String(resource.link || "").split("#").slice(1).join("#").split("&").find(p => p.startsWith(key+"="));
+  function selector(key,label,description,options,fragment) {
+    var current = fragment && fragment.slice(1).split("&").find(p => p.startsWith(key+"="));
     if (current && key.startsWith("node-")) {
       var value = current.slice(key.length+1);
       if (value && /^[a-z0-9-]{1,16}$/i.test(value) && !options.some(o => o.value === value))
@@ -1330,12 +1462,12 @@ $parser.hashSchema = function () {
     ];
   }
 
-  function _userAgentItems() {
+  function _userAgentItems(relay) {
     var link = resource.link;
     if ((build > 0 && build < 921) ||
         (typeof link === "string" && link && !/^https?:\/\//i.test(link))) return [];
 
-    var automatic = resourceType === "server";
+    var automatic = resourceType === "server" || relay;
     var presets = [
       { label: "Surge iOS", agent: "Surge iOS/3618" },
       { label: "Stash", agent: "Stash" },
@@ -1345,9 +1477,9 @@ $parser.hashSchema = function () {
     ];
     return [{
       type: "select", key: "UA", label: "UA 替换",
-      description: grouped ? (automatic ? "默认先用 Quantumult X，订阅无法识别时可自动换 UA 重试一次。" +
+      description: grouped ? (automatic ? "默认先用 Quantumult X，无法识别时自动换 UA 重试一次。自定义请在链接中填写 user-agent。" +
         (build >= 993 ? "更改后保存资源会重新下载。" : "") :
-        "UA=1 使用 Shadowrocket。自定义填 user-agent。" + (resourceType === "rewrite" ? "保存后需手动更新资源才会重新下载。" :
+        "UA=1 使用 Shadowrocket。自定义请在链接中填写 user-agent。" + (resourceType === "rewrite" ? "保存后需手动更新资源才会重新下载。" :
           resourceType === "filter" && build >= 993 ? "更改后保存资源会重新下载。已停用的分流等启用后再更新。" : "")) :
         (automatic ? "默认先用 Quantumult X。节点订阅无法导入且符合条件时自动换 UA 重取一次。" : "") +
         "build 921+ 的远程 HTTP(S) 资源可用所选 UA 重取一次。Shadowrocket 对应 UA=1，自定义使用 user-agent。",
@@ -1388,16 +1520,8 @@ $parser.hashSchema = function () {
 
   var formatHelp = "用 type 手动指定来源格式，默认自动识别。";
   var replaceHelp = "填写 正则@替换文本。多项用 + 连接。正则中的 @ 写作 %40，替换文本中的 + 写作 %2B。";
-  var resource = typeof $resource === "undefined" || !$resource ? {} : $resource;
-  var resourceType = String(resource.type || "").toLowerCase();
-  var build = typeof $environment === "object" && $environment ?
-    Number(String($environment.version || "").split("build")[1]) : NaN;
-  var grouped = build >= 992;
-  if (resourceType === "server" || resourceType === "uri") {
-    return _sourceSchema({
-      version: 1,
-      sections: [
-        { type: "group", title: "🔎 节点筛选",
+  function _nodeFilterGroup() {
+    return { type: "group", title: "🔎 节点筛选",
           items: [
             { type: "tags", key: "in", label: "保留节点",
               description: "用 in 按节点名匹配，命中任一标签即可保留。同一标签内用 . 连接时须同时命中，字面点写作 \\.",
@@ -1408,7 +1532,13 @@ $parser.hashSchema = function () {
               description: grouped ? "用 regex 匹配整条配置，在改名和排序前保留命中的节点。" : "用 regex 匹配整条配置，保留命中的节点。", placeholder: "香港|IPLC" },
             { type: "text", key: "regout", label: "正则排除",
               description: grouped ? "用 regout 匹配整条配置，在改名和排序前排除命中的节点。" : "用 regout 匹配整条配置，排除命中的节点。", placeholder: "试用|到期" }
-          ] },
+          ] };
+  }
+  if (resourceType === "server" || resourceType === "uri") {
+    return _sourceSchema({
+      version: 1,
+      sections: [
+        _nodeFilterGroup(),
         { type: "group", title: "🏷️ 命名排序",
           items: [
             { type: "text", key: "rename", label: "节点改名",
@@ -1458,7 +1588,7 @@ $parser.hashSchema = function () {
               description: "用 info 显示有效流量数据，可并入解析通知。",
               onValue: "1", offValue: "" },
             { type: "text", key: "flow", label: "手填流量",
-              description: "无流量响应头时，自动从订阅提示中读取流量和到期日。flow 可填到期日或 到期日:总量:已用量（GB）。",
+              description: "手填优先，缺少的流量或日期由响应头、订阅数据或订阅提示补充。flow 可填到期日或 到期日:总量:已用量（GB）。",
               placeholder: "2027-06-30:1000:54" }
           ]) },
         { type: "group", title: "⚙️ 高级设置",
@@ -1503,11 +1633,12 @@ $parser.hashSchema = function () {
               { label: "负载均衡", value: "3" }
             ] },
           { type: "text", key: "via", label: "指定接口",
-            description: "用 via 指定分流规则的接口名，填 0 使用 %TUN%。",
+            description: "用 via 指定接口名，填 0 使用 %TUN%。" + (build >= 993 ? "使用「启用代理链」开关时无需另填。" : ""),
             placeholder: "0" },
-          { type: "text", key: "relay", label: "代理链",
-            description: "用 relay 将节点订阅转成分流规则。填中转策略或节点名。以分流资源添加订阅，并关闭该引用的「策略偏好」。",
-            placeholder: "中转策略组或节点名" }
+          { type: "text", key: "relay", label: "生成中转规则",
+            description: "将落地节点订阅添加到分流后，relay 填中转节点或策略组名。" +
+              (build >= 993 ? "网站分流请用「启用代理链」。" : "请关闭中转规则的「策略偏好」。"),
+            placeholder: "已有中转节点或策略组名" }
         ] }
     );
   } else {
@@ -1613,7 +1744,7 @@ $parser.hashSchema = function () {
       var editable = items.filter(function (item) {
         var name = item.binding.name;
         item.binding.hidden = !!unused[name] && !active[name];
-        return !item.binding.hidden;
+        return !item.binding.hidden && editableArgument(item);
       });
       var moduleGroups = grouped ? _moduleGroups(editable) :
         editable.length ? [{ type: "group", title: "🧩 模块设置", items: editable }] : [];
@@ -1644,27 +1775,27 @@ $parser.hashToUI = function (hash) {
     g.items.forEach(function (it) { allItems[it.key] = it; });
   });
 
-  // 本地首行只回填能安全迁移的普通字段。不可把文件正文中的脚本、凭据或未知项提升为路径参数。
-  var local = typeof $resource === "object" && $resource;
-  var inherited = false, omitted = false;
-  if (!hash && local && local.link && !/^(?:https?):\/\//i.test(local.link) && !local.link.includes("#") &&
-      typeof local.content === "string" && local.content && typeof $environment === "object" && $environment &&
-      Number(String($environment.version || "").split("build")[1]) >= (local.type === "rewrite" ? 991 : 993)) {
-    var first = /^[^\n]*/.exec(local.content)[0].trim();
-    if (/^#[ \t]*[a-z][\w-]*=/i.test(first)) {
-      inherited = true;
-      hash = first.slice(1).split("&").filter(function (part) {
-        var eq = part.indexOf("="), key = part.slice(0,eq).trim();
-        if (eq > 0 && allItems[key] && /^(?:in|out|inhn|outhn|regex|regout|policy|pset|hide|del|ntf|cnt|info|emoji|sort|type|dst)$/.test(key)) {
-          try {
-            var value = decodeURIComponent(part.slice(eq + 1));
-            if (value.length <= 512 && !/[\x00-\x1f\x7f\u2028\u2029]|:\/\/|(?:token|secret|password|auth|key)\s*[:=]|[a-z0-9_-]{28,}/i.test(value)) return true;
-          } catch (e) {}
-        }
-        if (part) omitted = true;
-        return false;
-      }).join("&");
-    }
+  // 可见性与继承分离。未显示的正文值不进入 URL 或 unknown，执行时仍从原文件读取。
+  var panelResource = typeof $resource === "object" && $resource;
+  var state = $parser.hashSchema("local", arguments[1] ? undefined : hash);
+  var inherited = !!(state && state.first.length), omitted = false;
+  if (state) {
+    var safe = (arguments[1] ? state.first : state.inherited).filter(function (part) {
+      var eq = part.indexOf("="), key = part.slice(0,eq).trim();
+      if (key === "tls-verification") key = "cert";
+      if (key.startsWith("arg.")) {
+        try { key = "arg." + encodeURIComponent(decodeURIComponent(key.slice(4))); } catch (e) {}
+      }
+      if (eq > 0 && allItems[key] && !/^(?:user-agent|UA|checkurl|script-base|sfilter|srename|pick-host|pick-policy)$/.test(key)) {
+        try {
+          var value = decodeURIComponent(part.slice(eq + 1));
+          if (value.length <= 512 && !/[\x00-\x1f\x7f\u2028\u2029]|:\/\/|(?:token|secret|password|auth|key)\s*[:=]|[a-z0-9_-]{28,}/i.test(value)) return true;
+        } catch (e) {}
+      }
+      omitted = true;
+      return false;
+    });
+    hash = (arguments[1] ? [] : state.path).concat(safe).join("&");
   }
   var pairs = hash.split("&");
   var values = Object.create(null);
@@ -1677,7 +1808,7 @@ $parser.hashToUI = function (hash) {
     if (!p) return;
     var eq = p.indexOf("=");
     var k = eq < 1 ? "" : p.substring(0, eq).trim();
-    if (k === "pick-policy" || k === "pick-host") { unknown.push(p); return; }
+    if (k === "pick-policy" || k === "pick-host" || k === "use-relay") { unknown.push(p); return; }
     if (k.startsWith("arg.") && !allItems[k]) {
       try { k = "arg." + encodeURIComponent(decodeURIComponent(k.slice(4))); } catch (err) {}
     }
@@ -1732,12 +1863,23 @@ $parser.hashToUI = function (hash) {
     }
   });
 
-  if (inherited && unknown.length) { omitted = true; unknown.length = 0; }
+  if (state && unknown.length) {
+    omitted = true;
+    unknown = unknown.filter(p => state.path.includes(p));
+  }
   if (arguments[1]) return inherited ? values : null;
+
+  if (allItems["use-relay"]) {
+    if (values.via === "0") {
+      delete values.via;
+      values["use-relay"] = true;
+      if (!("policy" in values)) values.policy = "";
+    } else if (values.policy) values["use-relay"] = false;
+  }
 
   // 单选项携带对应的 UA 参数，保留旧链接中预设与自定义值的组合。
   if (values.UA !== undefined) {
-    var defaultUA = values.UA === "0" &&
+    var defaultUA = values.UA === "0" && !values.relay &&
       (typeof $resource === "undefined" || String($resource?.type || "").toLowerCase() !== "server");
     values.UA = values.UA && !defaultUA ? "UA=" + values.UA : "";
   }
@@ -1753,6 +1895,14 @@ $parser.hashToUI = function (hash) {
     else if (values.UA === undefined) values.UA = "";
   }
 
+  // 缓存不含最终地址或下载文件名。把相关入口前移，不将猜测写入链接。
+  if (panelResource && panelResource.type === "rewrite" && /^https?:\/\//i.test(panelResource.link) && panelResource.content &&
+      typeof $environment === "object" && Number(String($environment?.version || "").split("build")[1]) >= 991) {
+    if (allItems["script-base"] && !("script-base" in values)) values["script-base"] = "";
+    if (!("type" in values) && !/\.(?:sgmodule|module|snippet|lpx|plugin)$/i.test(panelResource.link.split(/[?#]/)[0]) &&
+        /^\[url rewrite\]\s*$/im.test(panelResource.content) && /^\S+\s+reject(?:-200|-img|-dict|-array)?\s*$/im.test(panelResource.content) &&
+        !/^\s*(?:\[argument\]|#!(?:plugin-url|raw-url)\s*=.*\.(?:lpx|plugin)\b)/im.test(panelResource.content)) values.type = "";
+  }
   var sections = [];
 
   definitions.forEach(function (g) {
@@ -1804,7 +1954,7 @@ $parser.hashToUI = function (hash) {
     Number(String($environment.version || "").split("build")[1]) : 0;
   var panelVersion = schema.version;
   if (resource && build >= 991) {
-    var rewrite = resource.type === "rewrite", server = resource.type === "server";
+    var rewrite = resource.type === "rewrite", server = resource.type === "server" || !!schema.sourceInfo?.relay || !!values.relay;
     var info = [];
     var controls = sections.reduce(function (n, g) { return n + g.items.length; }, 0);
     var moduleGroups = schema.moduleGroupCount || 0;
@@ -1816,7 +1966,7 @@ $parser.hashToUI = function (hash) {
     } else if (build >= 993 && (server || resource.type === "filter") && !resource.content) {
       // 尚未更新和超过 1 MB 时客户端都传空串，不能据此判定下载失败。
       info.push({ type: "info", label: server ? "暂无订阅原文" : "暂无分流原文",
-        description: "请更新" + (server ? "节点订阅" : "分流资源") + "后重新打开此页。原文超过 1 MB 时无法显示概览。" });
+        description: "仍可编辑参数。可更新" + (resource.type === "server" ? "节点订阅" : "分流资源") + "后重试。原文超过 1 MB 时无法显示概览。" });
     }
     // 992 起说明跟随各自控件，主页与添加页复用同一份分组和说明。
     if (build < 992) {
@@ -1835,13 +1985,37 @@ $parser.hashToUI = function (hash) {
           description: [identity].concat(tips).filter(Boolean).join("\n")});
       }
     }
+    // 只说明当前入口的行为，不读取或展示 relay 的原值，也不推断其他资源是否已添加。
+    if (build >= 993 && (resource.type === "server" || rewrite) &&
+        /(?:^|&)\s*relay\s*=/.test(state ? state.merged : hash)) {
+      info.unshift({type:"info",label:"代理链参数",value:rewrite ? "relay" : "已忽略 relay",
+        description:rewrite ? "仅当来源是节点订阅时，relay 才用于生成中转规则。建议从分流入口添加该订阅。" :
+          "此处只导入节点。要生成中转规则，请将同一订阅另加到分流，并保留 relay。"});
+    }
+    var pair = build >= 993 && /^🔗 (.{1,40}) · (落地节点|中转规则)$/u.exec(resource.tag || "");
+    var pairedNode = pair && resource.type === "server" && pair[2] === "落地节点";
+    if (pairedNode || pair && values.relay && pair[2] === "中转规则") {
+      var pairName = clean(pair[1],40);
+      if (pairName && !/[\/?#@=%]|[\w-]{28,}/.test(pair[1])) {
+        var identityRow = {type:"info",label:"配对标签",value:pairName,description:pairedNode ?
+          "标签只用于识别两份资源，不会创建策略组。目标分流请填实际落地节点或策略组名。" :
+          "两份资源独立更新。修改筛选条件或 UA 后，请同步检查同标签的落地订阅。"};
+        var hopGroup = !pairedNode && sections.find(g => g.items.some(i => i.key === "relay"));
+        (hopGroup ? hopGroup.items : info).unshift(identityRow);
+        panelVersion = 2;
+      }
+    }
     if (inherited) info.push({type:"info", label:"文件首行参数", description: omitted ?
-      "修改后以路径参数为准。首行中未显示的选项不会复制到路径。" : "修改后，以上设置随路径保存，优先于文件首行。"});
+      "只保存改动项。未显示的设置仍从文件读取，首行脚本不会执行。" : "沿用文件首行，路径只保存改动项。移除某项即取消继承该项。"});
     if (info.length) {
       var title = rewrite ? "📦 模块概览" : build < 993 ? "📋 设置说明" :
-        server ? "📦 订阅概览" : "📦 规则集概览";
+        pairedNode ? "🔗 代理链 · 落地节点" : server ? "📦 订阅概览" : "📦 规则集概览";
       sections.splice(moduleGroups, 0, { type: "group", title: title, items: info });
       panelVersion = 2;
+    }
+    if (build >= 993 && resource.type === "filter" && (values.relay || values["use-relay"])) {
+      var role = sections.findIndex(g => g.items.some(it => it.key === "relay" || it.key === "use-relay"));
+      if (role > moduleGroups) sections.splice(moduleGroups, 0, sections.splice(role, 1)[0]);
     }
   }
 
@@ -1934,6 +2108,10 @@ $parser.hashToUI = function (hash) {
     if (data.total) {
       notes.push(statLines(distribution(data.counts, server ? data.hints : null)));
     }
+    if (!server && data.counts.has("兜底") && /^https?:\/\//i.test(resource.link)) {
+      notes.push("远程分流忽略兜底 " + data.counts.get("兜底") + " 条。请在本地分流设置 FINAL。");
+    }
+    if (data.relay) notes.push("先筛选落地节点，再按地址生成中转规则。同一地址的不同端口共用一条规则。");
     if (data.disabled) notes.push("按上次保存的开关停用 " + data.disabled + " 条。");
     if (data.limited) notes.push("仅统计前 " + data.limited + " 行可识别的条目。");
     else if (data.partial && !(server && data.hints.size)) notes.push("仅统计已识别的条目。");
@@ -1951,7 +2129,7 @@ $parser.hashToUI = function (hash) {
         statLines([flow.remaining && "🛜 " + flow.remaining, flow.expiry && "⌛️ " + flow.expiry]));
       if (allItems.UA) {
         var opt = allItems.UA.options.find(o => o.value === (values.UA || ""));
-        var ua = opt ? opt.label : values.UA === "UA=0" ? "仅 Quantumult X" : "自定义";
+        var ua = opt ? opt.label : values.UA === "UA=0" ? "使用 Quantumult X，不重试" : "自定义";
         add("UA 设置", ua, data.info === data.total && data.total ? "仅识别到订阅提示，请检查订阅或尝试切换 UA。" : "");
       }
     } else if (data.policies.size) {
@@ -1959,9 +2137,11 @@ $parser.hashToUI = function (hash) {
       if (values.policy) {
         var same = !data.otherPolicies && data.policies.size === 1 && !data.policies.has("自定义") &&
           data.policies.has(values.policy.trim());
-        policy += same ? "\n统一策略与原策略一致。" : "\n已设置统一策略，将覆盖原策略。";
+        var policyLabel = values["use-relay"] ? "落地策略" : "统一策略";
+        policy += same ? "\n" + policyLabel + "与原策略一致。" : "\n已设置" + policyLabel + "，将覆盖原策略。";
       }
       if (values.pset) policy += "\n另有策略映射，按匹配结果调整。";
+      if (values["use-relay"]) policy += "\n若设置了「策略偏好」，以该设置为准。";
       add("策略分布","",policy);
     }
     if (data.total && data.format) add("资源格式", data.format);
@@ -1984,7 +2164,7 @@ $parser.hashToUI = function (hash) {
       if (data.otherPolicies || data.policies.has("自定义") || combined.some(t => /[,\s+*?]/.test(t) || other.toUpperCase().includes(t.toUpperCase()))) exact = false;
     }
     if (!exact) {
-      add("筛选说明","","当前条件需结合转换结果，未估算保留数量。");
+      add("筛选说明","",data.relay ? "此处筛选只影响中转规则，不会改动落地订阅。" : "当前条件需结合转换结果，未估算保留数量。");
       return rows;
     }
     function keywords(list) {
@@ -2139,7 +2319,7 @@ $parser.hashToUI = function (hash) {
     if (transparent) notes.push("透明 URL 改写 " + transparent + " 条无法等价转换，已略过。");
     if (echo) notes.push("请确认 echo-response 引用的本地响应文件已就位。");
     if (rulesets) notes.push("规则集引用 " + rulesets + " 条，请核对是否已单独添加。");
-    if (relative && !values["script-base"]) notes.push("相对脚本地址可能受重定向影响。保存后可刷新资源或指定脚本目录。");
+    if (relative && !values["script-base"]) notes.push("相对脚本地址可能受重定向影响。可在「相对脚本目录」固定下载目录，或保存后刷新资源。");
     if (partial) notes.push("仅统计文件开头的规则，实际导入数量可能不同。");
     if (build >= 993 && !values.type && !format && /^\[url rewrite\]\s*$/im.test(header) &&
         /^\S+\s+reject(?:-200|-img|-dict|-array)?\s*$/im.test(header) && !/\.(?:sgmodule|module|snippet)(?:[?#]|$)/i.test(resource.link)) {
@@ -2171,13 +2351,27 @@ $parser.uiToHash = function (values) {
     g.items.forEach(function (it) { allItems[it.key] = it; });
   });
 
-  // 未修改时不把首行固化进路径。用户主动清空最后一项时，保留显式的空覆盖。
-  var localValues = typeof $resource === "object" && $resource && $resource.link &&
-    !/^(?:https?):\/\//i.test($resource.link) && !$resource.link.includes("#") && $resource.content ?
-    $parser.hashToUI("", schema) : null;
-  if (localValues && !values.__unknown &&
-      Object.keys(localValues).every(k => JSON.stringify(localValues[k]) === JSON.stringify(values[k])) &&
-      Object.keys(values).every(k => k === "__unknown" || k in localValues || k.startsWith("arg.") && allItems[k]?.value === values[k])) return "";
+  var state = $parser.hashSchema("local");
+  // 先恢复真实字段，再比较首行继承，避免无改动保存时写入覆盖值。
+  if (allItems["use-relay"] && typeof values["use-relay"] === "boolean") {
+    values = Object.assign({}, values);
+    if (values["use-relay"] && !values.via) values.via = "0";
+    delete values["use-relay"];
+  }
+  var localValues = state && state.first.length ? $parser.hashToUI("", schema) : null;
+  var removed = new Set(state ? state.remove : []);
+  var keep = new Set();
+  if (localValues) {
+    for (var key of Object.keys(localValues)) {
+      if (localValues[key] === undefined) continue;
+      if (JSON.stringify(values[key]) === JSON.stringify(localValues[key])) {
+        keep.add(key);
+        removed.delete(key);
+      } else {
+        removed.add(key);
+      }
+    }
+  }
   var parts = [];
   var decodedTextKeys = ["script-base", "checkurl", "regex", "regout", "policy", "relay", "user-agent"];
 
@@ -2191,7 +2385,7 @@ $parser.uiToHash = function (values) {
     keys = keys.map(function (key) { return key.startsWith("arg.") && allItems[key] ? declared[pos++].key : key; });
   }
   keys.forEach(function (k) {
-    if (k === "__unknown") return;
+    if (k === "__unknown" || keep.has(k)) return;
     var v = values[k];
     if (v == null) return;
     if (k === "pick-policy" || k === "pick-host") {
@@ -2232,7 +2426,13 @@ $parser.uiToHash = function (values) {
   });
 
   if (typeof values.__unknown === "string" && values.__unknown) parts.push(values.__unknown);
-  if (localValues && !parts.length && Object.keys(localValues).length) return "local=0";
+  if (state && (state.first.length || state.path.length || state.remove.size ||
+      !$resource.content && !values.__unknown && typeof $environment === "object" && $environment &&
+      Number(String($environment.version || "").split("build")[1]) >= 951)) {
+    for (var part of parts) removed.delete(part.split("=",1)[0]);
+    if (removed.size) parts.push("local-off=" + Array.from(removed).sort().join("+"));
+    if (parts.length) parts.unshift("local=1");
+  }
   return parts.join("&").replace(/[, \r\n]/g, encodeURIComponent);
 };
 
@@ -2281,11 +2481,10 @@ const subtag = typeof $resource.tag != "undefined" ? $resource.tag : "";
 
 
 // 文件路径的 hash 从 build 951 起可用；旧式本地首行参数必须以 #key= 开头，不能读取说明块中的 #。
-var firstResourceLine = /^[^\n]*/.exec(content0)[0].trim();
 const remoteResource = /^https?:\/\//i.test(link0)
 var useLinkParameters = remoteResource || (version >= 951 && link0.includes("#"))
-var para = useLinkParameters ? link0 :
-  (/^#[ \t]*[a-z][\w-]*=/i.test(firstResourceLine) ? firstResourceLine : "");
+var fileParams = !remoteResource && sourceTools.fileSettings($resource, version)
+var para = fileParams ? (fileParams.merged ? "#" + fileParams.merged : "") : useLinkParameters ? link0 : ""
 var para1 = para.slice(para.indexOf("#") + 1).replace(/\$type/g,"node_type_para_prefix").replace(/\$emoji/g,"node_emoji_flag_prefix").replace(/\$tag/g,"node_tag_prefix").replace(/\$index/g,"node_index_prefix") //防止参数中其它位置也存在"#"
 // 分隔后只按完整键名读取，保留值中的等号，转义按各参数的语法处理。
 var resourceParams = new Map()
@@ -2406,11 +2605,16 @@ var Ppsha256 = version >= 646 ? resourceParams.get("psha") ?? "" : ""
 var typeQ = $resource.type ? String($resource.type).toLowerCase() : "unsupported"
 const forceLoonRewrite = typeQ == "rewrite" && typeU == "loon"
 if (forceLoonRewrite) typeU = "module"
-var moduleBase, loonBody, loonScriptArgs
-var relayPolicy = DecodeParameter(resourceParams.get("relay") ?? "")
+var moduleBase, loonBody, loonScriptArgs, rulePolicyError
+// 先看原始入口，再读策略。节点订阅与单个节点都不能返回分流文本。
+// URI 中的订阅链接由 OfferRelayPair 单独解析，保留原始片段。
+const relayTarget = resourceParams.has("relay") && (typeQ == "filter" || typeQ == "unsupported" ||
+  typeQ == "rewrite" && version >= 844 && RewriteRelaySource(content0))
+const relayPolicyHint = "请在 relay 中填写已有的中转节点或策略组名。请勿留空或使用逗号、换行等控制字符。"
+var relayPolicy = relayTarget ? DecodeParameter(resourceParams.get("relay")) : ""
 var PRelay = relayPolicy.trim()
-if (resourceParams.has("relay") && (!PRelay || !ValidPolicy(relayPolicy))) {
-  assignmentError ||= "relay 参数无效，请填写中转策略或节点名，不能含逗号或控制字符。"
+if (relayTarget && (!PRelay || !ValidPolicy(relayPolicy))) {
+  assignmentError ||= relayPolicyHint
 }
 var PUOT = version >= 665 ? resourceParams.get("uot") ?? "" : ""
 var PcheckU = DecodeParameter(resourceParams.get("checkurl") ?? "")
@@ -2774,7 +2978,7 @@ function LoonRemoteDetails(action) {
 //流量信息
 //{bytes_used: 1073741824, bytes_remaining: 2147483648, expire_date: 1653193966}}
 var Finfo={}
-var manualFlowSummary = ""
+var manualInfo = {}, headerInfo = {}, payloadInfo = {}
 // 手填值与信息节点共用同一套字节计算。未知字段不填占位数。
 function FlowInfo(used, remaining, total, expiry) {
   var result = {}
@@ -2792,10 +2996,9 @@ var flowValues = /^(\d{4}-\d\d-\d\d)(?::(\d+(?:\.\d+)?)(?::(\d+(?:\.\d+)?))?)?$/
 if (flowValues) {
   var flowDate = FlowExpiry(flowValues[1])
   var flowTotal = flowValues[2] === undefined ? undefined : Math.round(Number(flowValues[2]) * 1024 ** 3)
-  var flowUsed = flowTotal === undefined ? undefined : Math.round(Number(flowValues[3] || 0) * 1024 ** 3)
-  if (flowDate > 0 && (flowTotal === undefined || Number.isSafeInteger(flowTotal) && Number.isSafeInteger(flowUsed))) {
-    Finfo = FlowInfo(flowUsed, undefined, flowTotal, flowDate)
-    if (Pinfo) manualFlowSummary = FlowSummary(flowTotal, flowUsed, flowDate)
+  var flowUsed = flowValues[3] === undefined ? undefined : Math.round(Number(flowValues[3]) * 1024 ** 3)
+  if (flowDate > 0 && (flowTotal === undefined || Number.isSafeInteger(flowTotal) && (flowUsed === undefined || Number.isSafeInteger(flowUsed)))) {
+    Finfo = manualInfo = FlowInfo(flowUsed, undefined, flowTotal, flowDate)
   }
 }
 
@@ -2812,10 +3015,8 @@ function Rocket_flow(info) {
   var quota = total ? Number(total[1]) * bytes : NaN
   var date = expiry ? FlowExpiry(expiry[1]) : NaN
   if (Number.isFinite(used) && Number.isFinite(quota)) {
-    Finfo = FlowInfo(Math.round(used), undefined, Math.round(quota), date)
-    manualFlowSummary = ""
+    payloadInfo = FlowInfo(Math.round(used), undefined, Math.round(quota), date)
   }
-  if (Pinfo && !nodeFlow) nodeFlow = FlowSummary(quota, used, date)
 }
 
 //花漾字 pattern
@@ -2871,14 +3072,13 @@ const shortNodeTypeStyles = {
   "mieru": ["𝐦𝐢", "𝐌𝐈", "🅜🅘", "🅼🅸", "ⓜⓘ", "🄼🄸", "𝕄𝕀", "ᴹᴵ", "MI"]
 }
 
-//避免json undefined错误的 函数
-const getValue = (fn, defaultVaule) => {
+function getValue(fn, fallback) {
   try {
     return fn();
   } catch (error) {
-    return defaultVaule;
+    return fallback;
   }
-};
+}
 
 var type0 = ""
 // flag=1,2,3 分别为节点、重写、分流。
@@ -2890,6 +3090,11 @@ const preserveDisabled = version >= 991 && typeQ == "rewrite"
 var rocketSubscription = nodeTarget && /^shadowrocket:\/\/add\/sub:\/\//i.test(content0.trim())
 var rocketLink = rocketSubscription && /^shadowrocket:\/\/add\/(sub:\/\/[^?#\s]+)(?:\?([^#\r\n]*))?(?:#([^\r\n]*))?$/i.exec(content0.trim())
 var subscriptionURL = SubscriptionURL(rocketLink ? rocketLink[1] : content0)
+// 手动入口有时仅 link 含片段。正文有自己的参数、节点或其他地址时，绝不拼接。
+if (typeQ == "uri" && remoteResource && resourceParams.has("relay") &&
+    (!content0.trim() || content0.trim() === link0.split("#", 1)[0])) {
+  subscriptionURL = SubscriptionURL(link0) || subscriptionURL
+}
 const autoRetryEligible = remoteResource && version >= 921 && !inRetry && typeQ === "server" &&
   PProfile == 0 && Pdst !== "filter" && Pdst !== "rewrite" &&
   !resourceParams.get("UA") && !retryUserAgent
@@ -3119,6 +3324,7 @@ function Parser() {
       if (own) {
         if (own.error) return FailResource("资源参数无效。" + own.error)
         if (own.empty) return ""
+        if (own.policyError) rulePolicyError = own.policyError
         content0 = own.output
       }
     }
@@ -3171,9 +3377,21 @@ function Parser() {
       loonProfile ? SelectLoonProfile() : Type_Check(content0)
     if (type0 == "wrong-field") {
       var kind = typec.split("-")[0]
+      if (PRelay && kind == "filter") {
+        var hint = "当前内容是分流规则，请移除 relay。要生成中转规则，请改用落地节点订阅。"
+        NotifyResource("⚠️ 未生成中转规则", [hint])
+        return FailResource(hint)
+      }
       var category = {server: "节点", rewrite: "重写", filter: "分流"}[kind]
-      var action = ResourceAddAction(link0, Field[kind], "重新添加的资源")
-      var title = nodeTarget ? (PRelay ? "⚠️ 未生成代理链规则" : "⚠️ 节点未导入") : "⚠️ 资源添加类型有误"
+      var targetLink = link0
+      if (kind == "filter" && resourceParams.has("relay") && link0.includes("#")) {
+        // 误填在节点入口的网站分流，纠正链接时不把 relay 再带回分流入口。
+        var splitAt = link0.indexOf("#")
+        var rest = link0.slice(splitAt + 1).split("&").filter(part => !/^\s*relay\s*=/.test(part)).join("&")
+        targetLink = link0.slice(0, splitAt) + (rest ? "#" + rest : "")
+      }
+      var action = ResourceAddAction(targetLink, Field[kind], "重新添加的资源")
+      var title = nodeTarget ? (PRelay ? "⚠️ 未生成中转规则" : "⚠️ 节点未导入") : "⚠️ 资源添加类型有误"
       NotifyResource(title, [
         category ? "检测为" + category + "资源。" : "请检查资源格式和添加位置。",
         action ? "点按通知，在正确的资源分类中添加。" : "请在对应的资源分类中手动添加。"
@@ -3182,7 +3400,7 @@ function Parser() {
     }
     if (type0 == "web" || type0 == "JS-0") {
       var web = type0 == "web"
-      var title = web ? "订阅返回网页" : "资源内容为 JavaScript"
+      var title = web ? (typeQ === "filter" ? "分流资源" : typeQ === "rewrite" ? "重写资源" : "节点订阅") + "返回网页" : "资源内容为 JavaScript"
       var step = web ? "请检查订阅是否有效，或确认提供方要求的 User-Agent。" : "请使用节点订阅或相应的重写资源链接。"
       return FailInput(title, step, web ? body : undefined)
     }
@@ -3434,6 +3652,48 @@ function AddResourceURL(resources) {
   return {"open-url": ADDRes.replace("url-encoded-json", encodeURIComponent(JSON.stringify(resources)))}
 }
 
+// 仅手动 URI / 扫码入口配对。正式资源刷新时绝不再发起配对，不依赖持久化。
+function OfferRelayPair(url, title) {
+  if (!/^uri$/i.test($resource.type) || !url.includes("#")) return false
+  var split = url.indexOf("#"), base = url.slice(0, split)
+  var policy, label, common = []
+  for (var part of url.slice(split + 1).split("&")) {
+    if (!part) continue
+    var eq = part.indexOf("="), key = eq > 0 ? part.slice(0, eq).trim() : ""
+    if (key === "relay") policy ??= part.slice(eq + 1)
+    else if (key === "tag") label ??= part.slice(eq + 1)
+    else common.push(part)
+  }
+  if (policy === undefined) return false
+  var transit = getValue(() => decodeURIComponent(policy), "")
+  if (!transit.trim() || !ValidPolicy(transit)) {
+    $notify("⚠️ 未添加代理链资源", "请检查中转策略", relayPolicyHint)
+    return true
+  }
+  if (version && version < 670) {
+    $notify("🔗 请手动添加代理链资源", "当前版本不支持批量添加", "将同一订阅分别添加到节点和分流。节点去掉 relay，分流保留 relay。目标分流另设落地策略和 via=0。")
+    return true
+  }
+  // 不从订阅路径或查询串取名。通知和 tag 不带地址、凭据或额外配置字段。
+  function display(value) {
+    return value && ValidPolicy(value) && !/["'\\<>\/?#@=%\u0080-\u009f\u202a-\u202e\u2066-\u2069]|tskey-|[\w-]{28,}/i.test(value) &&
+      Array.from(value).length <= 40 ? value.trim() : ""
+  }
+  var name = display(label == null ? title : getValue(() => decodeURIComponent(label), "")) ||
+    "线路 " + String(Date.now()).slice(-5)
+  var pair = "🔗 " + name + " · "
+  var node = ResourceRemoteEntry(base + (common.length ? "#" + common.join("&") : ""), pair + "落地节点")
+  common.push("relay=" + encodeURIComponent(transit.trim()))
+  var rule = ResourceRemoteEntry(base + "#" + common.join("&"), pair + "中转规则")
+  if (!node || !rule) return false
+  var action = AddResourceURL({[Field.server]:[node], [Field.filter]:[rule]})
+  var hop = display(transit)
+  $notify("🔗 添加代理链资源", (hop ? "中转 " + hop + " | " : "") + "配对标签 " + name,
+    "点按确认添加落地节点和中转规则。请关闭中转规则的「策略偏好」。\n" +
+    (version >= 993 ? "目标分流还需指定落地节点或策略组，并启用代理链。" : "再为目标分流设置落地策略和 via=0。"), action)
+  return true
+}
+
 function FailInput(title, step, body) {
   if (RequestNodeUARetry(body)) return ""
   var reason = title + "。" + step
@@ -3485,7 +3745,10 @@ function ResourceParse(body, routingRules) {
     var sourceRows = routingRules ? V2rayNRuleRows(routingRules, ruleReport) :
       clashRouting ? ClashRoutingRows(clashRouting, ruleReport) : hostsRows || FilterResourceRows(content0, ruleReport)
     if (!clashRouting && (tailBuiltin || tailPolicies.size)) sourceRows = sourceRows.map(row => TailRuleSet(row, ruleReport) ? null : row)
-    if (typec == "filter-shadowrocket") sourceRows = ShadowrocketRuleSets(sourceRows, ruleReport)
+    if (!clashRouting && !routingRules && (typec == "filter-shadowrocket" ||
+        /(?:^|\n)\s*(?:\{#.*?#\}\s*)?rule-set\s*,/i.test(content0))) {
+      sourceRows = ShadowrocketRuleSets(sourceRows, ruleReport)
+    }
     total = Rule_Handle(sourceRows, Pout0, Pin0, ruleReport)
     if (Preg || Pregout) {
       var active = total.filter(row => !RuleNoteBody(row).startsWith("-")).length
@@ -3509,6 +3772,7 @@ function ResourceParse(body, routingRules) {
       var title = (options.remark || decodeURIComponent(rocketLink[3] || "")).trim()
       return ValidPolicy(title) && !/["'\\<>]/.test(title) ? title : ""
     }, "") : ""
+    if (OfferRelayPair(subscriptionURL, name)) return ""
     var action = ResourceAddAction(subscriptionURL, Field.server, name || "扫码订阅-" + Date.now())
     NotifyResource("ℹ️ 疑似节点订阅链接", [
       action ? "点按通知，在节点资源添加页确认订阅地址。" : "请复制订阅地址并手动添加到节点资源。"
@@ -3546,11 +3810,8 @@ function ResourceParse(body, routingRules) {
       !loonRemote?.skipped && nodes.every(IsSubscriptionInfoNode)
     if (infoOnly && RequestNodeUARetry(body)) return ""
     // 只处理最终响应，在筛选、改名之前读取。手填和结构化来源优先。
-    if (typeQ == "server" && !PRelay && !headerFlow && !Object.keys(Finfo).length) {
-      var reported = NodeFlowInfo(nodes)
-      if (reported) Finfo = reported
-    }
-    if (Pinfo && !nodeFlow && reported !== null) nodeFlow = manualFlowSummary || FlowCheck(nodes)
+    if (typeQ == "server" && !PRelay) CompleteFlow(nodes)
+    else if (Pinfo && !nodeFlow) nodeFlow = FlowCheck(nodes)
     if (!hasTailscale && !converted && !PNS && !nodeCounts.emptyList && !clashProviderEntries.size && !loonRemote?.count &&
         RequestNodeUARetry(body)) return ""
     var region = resourceParams.get("node-region"), protocol = resourceParams.get("node-protocol");
@@ -3583,7 +3844,7 @@ function ResourceParse(body, routingRules) {
     // 保留节点订阅中的提示行，但不给提示地址生成中转规则。筛空和纯提示分开处理。
     if (PRelay && nodes.length) {
       nodes = filterNodes(node => !IsSubscriptionInfoNode(node))
-      if (!nodes.length) return FailInput("仅有订阅提示，未生成代理链规则", "请检查订阅内容或节点筛选条件。")
+      if (!nodes.length) return FailInput("仅有订阅提示，未生成中转规则", "请检查订阅内容或节点筛选条件。")
     }
     nodeCounts.filtered = converted - nodes.length
     var adjustmentGroups = new Map()
@@ -3655,6 +3916,7 @@ function ResourceParse(body, routingRules) {
   NotifyRuleResult(flag == 2 ? "重写" : "分流", rows, ruleReport, emptyList)
   if (empty && !ruleReport.filtered && !ruleReport.hostnameFiltered) {
     if (ruleReport.failures.length) {
+      if (rulePolicyError) return FailResource("资源参数无效。" + rulePolicyError)
       return FailResource("未能导入规则，共跳过 " + ruleReport.failures.length + " 条。请查看解析通知。")
     }
     if (ruleReport.hostnameFailures.length) return FailResource("未能导入主机名。请查看解析通知。")
@@ -3746,21 +4008,22 @@ function NotifyNodeResult(kept, {failed = false, filteredOut = false, nextStep =
 
   var title
   if (kept) {
-    if (infoOnly) title = "⚠️ 仅导入 " + kept + " 条订阅信息"
-    else if (relay) title = PNS ? "⚠️ 已生成 " + kept + " 条代理链规则" : "✅ 代理链规则生成成功"
+    if (infoOnly) title = "⚠️ 未生成可用节点"
+    else if (relay) title = PNS ? "⚠️ 已生成 " + kept + " 条中转规则" : "✅ 中转规则已生成"
     else title = PNS ? "⚠️ 已导入 " + kept + " 条节点" : "✅ 节点导入成功"
   } else if (filteredOut) {
-    title = (PNS ? "⚠️ " : "ℹ️ ") + (relay ? "筛选后无代理链规则" : "筛选后无节点")
+    title = (PNS ? "⚠️ " : "ℹ️ ") + (relay ? "筛选后无中转规则" : "筛选后无节点")
   } else if (emptyList) {
-    title = "ℹ️ 节点列表为空"
+    title = relay ? "ℹ️ 节点列表为空，未生成中转规则" : "ℹ️ 节点列表为空"
   } else if (!failed && (providerCount || loonRemote?.count)) {
-    title = "ℹ️ 暂无节点导入"
+    title = relay ? "ℹ️ 暂未生成中转规则" : "ℹ️ 暂无节点导入"
   } else {
-    title = relay ? "❌ 代理链规则生成失败" : "❌ 节点导入失败"
+    title = relay ? "❌ 中转规则生成失败" : "❌ 节点导入失败"
   }
   var counts = []
-  if (!kept || !PNS) counts.push((relay ? "已生成 " : "已导入 ") + kept + " 条")
-  if (PNS) counts.push((relay ? "未生成 " : "未导入 ") + PNS + " 条")
+  if (infoOnly && kept) counts.push("仅识别到 " + kept + " 条订阅提示")
+  else if (!kept || !PNS) counts.push((relay ? "已生成 " : "已导入 ") + kept + " 条")
+  if (PNS) counts.push(relay ? "跳过 " + PNS + " 个节点" : "未导入 " + PNS + " 条")
   if (nodeCounts.filtered) counts.push("筛除 " + nodeCounts.filtered + " 条")
   if (nodeCounts.duplicates) counts.push("去重 " + nodeCounts.duplicates + " 条")
   if (nodeCounts.relayDuplicates) counts.push("合并重复地址 " + nodeCounts.relayDuplicates + " 条")
@@ -3768,7 +4031,7 @@ function NotifyNodeResult(kept, {failed = false, filteredOut = false, nextStep =
   if (hostAdjusted) counts.push("连接调整 " + hostAdjusted + " 条")
 
   var details = []
-  if (infoOnly && kept) details.push("未识别到实际线路，已保留订阅信息。")
+  if (infoOnly && kept) details.push("未识别到实际线路，已保留订阅提示。")
   if (nextStep) details.push(nextStep)
   else if (filteredOut) details.push("请检查节点筛选参数。")
   else if (!kept && !emptyList && !PNS && !providerCount && !issues.length && !loonRemote?.count && !loonRemote?.skipped) {
@@ -3794,7 +4057,7 @@ function NotifyNodeResult(kept, {failed = false, filteredOut = false, nextStep =
   }
   details = details.slice(0, limit)
   if (nodeFlow) details.push(nodeFlow)
-  var keptNodes = showNodes ? (PNS ? "保留节点\n" : "") + nodeContent : ""
+  var keptNodes = showNodes ? (relay ? "落地节点明细\n" : PNS ? "保留节点\n" : "") + nodeContent : ""
   NotifyResource(title, details, counts.join(noticeSeparator), action, keptNodes)
 }
 
@@ -3820,7 +4083,10 @@ function SubFlow() {
       if (Number.isFinite(fallback[key])) values[key] = fallback[key]
     }
   }
-  return FlowSummary(values.total, (values.upload === undefined ? 0 : values.upload) + values.download, values.expire)
+  var used = (values.upload === undefined ? 0 : values.upload) + values.download
+  var expires = Number.isFinite(new Date(values.expire * 1000).getTime()) ? values.expire : undefined
+  headerInfo = FlowInfo(values.total > 0 ? used : undefined, undefined, values.total, expires)
+  return FlowSummary(values.total, used, expires)
 }
 
 function FlowSummary(total, used, expires, details = []) {
@@ -3850,10 +4116,36 @@ function NodeFlowInfo(nodes) {
   return values && FlowInfo(values.used, values.remaining, values.total, values.expiry)
 }
 
+// 同一组容量不跨来源拼接，日期独立补齐。只有响应头时保留原生显示。
+function CompleteFlow(nodes) {
+  var chosen = Object.assign({}, payloadInfo, headerInfo, manualInfo)
+  var missingBytes = chosen.bytes_used === undefined && chosen.bytes_remaining === undefined
+  var reported = missingBytes || !chosen.expire_date ? NodeFlowInfo(nodes) : undefined
+  if (reported) {
+    if (missingBytes) Object.assign(chosen, reported, headerInfo, manualInfo)
+    else if (!chosen.expire_date && reported.expire_date) chosen.expire_date = reported.expire_date
+  }
+  // 只手填总量时优先保留已用量，其次取有效剩余量。两者都缺失才沿用旧版已用 0 的约定。
+  if (manualInfo.expire_date && flowTotal !== undefined && flowUsed === undefined) {
+    var consumed = chosen.bytes_used
+    if (consumed === undefined && chosen.bytes_remaining <= flowTotal) consumed = flowTotal - chosen.bytes_remaining
+    Object.assign(chosen, FlowInfo(consumed ?? 0, undefined, flowTotal))
+  }
+  var supplement = Object.keys(manualInfo).length || Object.keys(chosen).some(k => chosen[k] !== headerInfo[k])
+  if (!supplement && headerFlow) return
+  Finfo = chosen
+  if (Pinfo && (reported !== null || Object.keys(chosen).length)) nodeFlow = FlowCheck(nodes)
+}
+
 function FlowCheck(nodes) {
   var used = Finfo.bytes_used, left = Finfo.bytes_remaining
   if (used !== undefined || left !== undefined || Finfo.expire_date) {
     if (used + left > 0) return FlowSummary(used + left, used, Finfo.expire_date)
+    if (payloadInfo.bytes_used !== undefined && used !== undefined && (left === undefined || left === 0 && !used)) {
+      var summary = ["已用 " + (used / 1024 ** 3).toFixed(2) + " GB"]
+      if (left === 0) summary.push("剩余 0.00 GB")
+      return FlowSummary(undefined, undefined, Finfo.expire_date, summary)
+    }
     var amounts = []
     function size(bytes) {
       var unit = 0
@@ -3878,11 +4170,13 @@ function FlowCheck(nodes) {
 
 // 行首说明仅作为元数据保留；不跨行、不扫描正文，转换失败时不留下孤立说明。
 function RuleNoteSplit(row) {
+  if (row.indexOf("{#") < 0) return {note:"",body:row};
   var match = row.match(/^([ \t]*\{#[^\r\n]*?#\}[ \t]*)([^\r\n]*)\r?$/);
   return match ? { note: match[1], body: match[2] } : { note: "", body: row };
 }
 
 function RuleNoteBody(row) {
+  if (row.indexOf("{#") < 0) return row;
   return RuleNoteSplit(row).body;
 }
 
@@ -3913,6 +4207,7 @@ function RetainedRuleChanges(rows, report) {
 }
 
 function RuleNoteOutput(row) {
+  if (row.indexOf("{#") < 0) return row;
   var parts = RuleNoteSplit(row);
   if (parts.note) { return RuleNoteJoin(version >= 950 ? parts.note : "", parts.body) }
   return /^[ \t]*\{#/.test(row) ? "" : row; // 未闭合说明也不能经未知类型回退输出。
@@ -3945,7 +4240,9 @@ function SubscriptionURL(content) {
     var resourceFile = /\.(?:txt|list|yaml|yml|conf|json|snippet)$/i.test(path)
     var tokenPath = path.split("/").some(function (part) { return /^[a-z0-9_-]{16,}$/i.test(part) && /[a-z]/i.test(part) && /\d/.test(part) })
     var subscriptionQuery = /[?&](?:token|access_token|subscription|subscribe|sub|target)=[^&#]+/i.test(query) || /[?&](?:type|flag|format)=(?:quanx|quantumultx?|clash|surge|v2ray|sing-?box)(?:&|$)/i.test(query)
-    return wrapped || subscriptionPath || resourceFile || tokenPath || subscriptionQuery ? url : ""
+    // 非标准短路径也允许手动配对，避免把带 #relay=... 标签的 HTTP 代理当成订阅。
+    var relayLink = /^uri$/i.test($resource.type) && /(?:^#|&)relay=/.test(parts[4] || "") && !HttpProxyParts(url)
+    return wrapped || subscriptionPath || resourceFile || tokenPath || subscriptionQuery || relayLink ? url : ""
 }
 
 // HTTP(S) 的认证段、地址段或整个 user:pass@host:port 均可能使用 Base64。
@@ -4203,7 +4500,7 @@ function NodeTagStart(row) {
 
 function FinalizeNodes(content, sources, adjustments) {
   var entries = []
-  var useIndex = para1.includes("node_index_prefix")
+  var useIndex = para1.includes("node_index_prefix") || para1.includes("%24index")
   for (var rowIndex = 0; rowIndex < content.length; rowIndex++) {
     var row = content[rowIndex]
     var tagAt = NodeTagStart(row)
@@ -4424,7 +4721,7 @@ function RelayIPv6Key(ip) {
 function NodeRelayRule(node, policy) {
   var endpoint = /^([a-z][\w-]*)\s*=\s*([^,\s]+):(\d+)\s*(?=,|$)/i.exec(node)
   try {
-    if (!endpoint) NodeInvalid("代理链节点缺少有效服务器地址或端口")
+    if (!endpoint) NodeInvalid("落地节点缺少有效服务器地址或端口")
     var address = NodeHost(endpoint[2])
     NodePort(endpoint[3])
     if (address.startsWith("[")) {
@@ -4435,7 +4732,7 @@ function NodeRelayRule(node, policy) {
     var match = IsIPv4(address) ? "ip-cidr," + address + "/32" : "host," + address
     return {key: address, text: match + "," + policy}
   } catch (err) {
-    return NodeSkip(endpoint ? endpoint[1] : node.split("=")[0], err.nodeReason || "代理链节点地址无效", false, {format: "QuanX 结果", raw: node})
+    return NodeSkip(endpoint ? endpoint[1] : node.split("=")[0], err.nodeReason || "落地节点地址无效", false, {format: "QuanX 结果", raw: node})
   }
 }
 
@@ -4488,21 +4785,34 @@ function Session_Handle(cnt,psession) {
   return cnt
 }
 
-// 指定 cert-sha256 pubkey-sha256 参数
-function SHA256_Handle(cnt, pcsha256, ppsha256) {
-  if (!HasTLSTransport(cnt) && !/^(?:trojan|anytls)\s*=/i.test(cnt)) return cnt
-  var certPin = QXNodeField(cnt, "tls-cert-sha256")
-  var keyPin = QXNodeField(cnt, "tls-pubkey-sha256")
-  var certOverride = pcsha256 && NodePin(decodeURIComponent(pcsha256))
-  var keyOverride = ppsha256 && NodePin(decodeURIComponent(ppsha256))
-  if ((certPin && certOverride && NodePin(certPin) != certOverride) ||
-      (keyPin && keyOverride && NodePin(keyPin) != keyOverride) ||
-      (certPin && !keyPin && keyOverride)) NodeInvalid("资源参数与来源指纹冲突")
-  var fields = [
-    !certPin && certOverride ? "tls-cert-sha256=" + certOverride : "",
-    !keyPin && keyOverride ? "tls-pubkey-sha256=" + keyOverride : ""
-  ].filter(Boolean)
-  return fields.length ? cnt.replace(/,\s*tag\s*=/, ", " + fields.join(", ") + ", tag=") : cnt
+// 只在 TLS 字段上应用资源覆盖。明文与 REALITY 不按普通 TLS 处理。
+function ApplyNodePins(cnt, source) {
+  var certPin = QXNodeField(cnt,"tls-cert-sha256"), keyPin = QXNodeField(cnt,"tls-pubkey-sha256")
+  var injected = Pcsha256 || Ppsha256
+  // 重复的原生校验开关只保留首项，避免后项抵消用户明确指定的设置。
+  var override = Pcert0 && TLSCertDomainValue(Pcert0)
+  if ((injected || override) && /,\s*tls-verification\s*=.*,\s*tls-verification\s*=/i.test(cnt)) {
+    var seen = false
+    cnt = cnt.replace(/,\s*tls-verification\s*=[^,]*/gi, function (field) {
+      if (seen) return ""
+      seen = true
+      return field
+    })
+  }
+  if (!certPin && !keyPin && !injected) return cnt
+  if (QXNodeField(cnt,"reality-base64-pubkey")) NodeInvalid("REALITY 和 TLS 证书指纹不能同时设置")
+  if (!HasTLSTransport(cnt) && !/^(?:trojan|anytls)\s*=/i.test(cnt)) return TLS_Check(cnt)
+  var verification = QXNodeField(cnt,"tls-verification")
+  var notes = []
+  var tls = ResolveNodeTLS({verification,certPin,keyPin,standard:true},notes)
+  if (notes.length && source) source.tlsAdjustment ??= {protocol:cnt.split("=",1)[0].trim(),reason:notes.join("。")}
+  // 保留没有覆盖的原生字段顺序和校验域名。来源关闭验证且附指纹仍诊断。
+  if (!injected && !override && !(certPin && keyPin)) return TLS_Check(cnt)
+  var out = cnt.replace(/,\s*tls-(?:cert|pubkey)-sha256\s*=[^,]*/gi,"")
+  if (tls.verification && tls.verification !== verification) out = SetNodeField(out,"tls-verification",tls.verification)
+  if (tls.certPin) out = SetNodeField(out,"tls-cert-sha256",tls.certPin)
+  if (tls.keyPin) out = SetNodeField(out,"tls-pubkey-sha256",tls.keyPin)
+  return TLS_Check(out)
 }
 
 // Quantumult X 使用每项为单字节长度加协议名的十六进制序列。
@@ -5736,6 +6046,11 @@ function IsShadowrocketRuleSet(row) {
   return /^rule-set[ \t]*,/i.test(RuleNoteBody(row.trim()))
 }
 
+function StripReferenceModifiers(fields) {
+  while (fields.length > 3 && /^(?:no-resolve|extend(?:ed)?-matchi(?:n)?g)$/i.test(
+      UnquoteRuleField(fields[fields.length - 1]).replace(/_/g,"-"))) fields.pop()
+}
+
 function ShadowrocketRuleSets(rows, report, originals) {
   var refs = rows.filter(row => row && IsShadowrocketRuleSet(row))
   if (!refs.length) return rows
@@ -5748,6 +6063,7 @@ function ShadowrocketRuleSets(rows, report, originals) {
     var entries = []
     for (var row of refs) {
       var fields = SplitRuleFields(RuleNoteBody(row.trim()))
+      if (fields) StripReferenceModifiers(fields)
       var url = fields && fields.length == 3 ? UnquoteRuleField(fields[1]) : ""
       var policy = fields && fields.length == 3 ? Ppolicy || UnquoteRuleField(fields[2]) : ""
       var entry = ResourceRemoteEntry(url, "规则集-" + (entries.length + 1))
@@ -5818,7 +6134,7 @@ function UnquoteRuleField(field) {
 
 // 缺省策略未填写时保留其它可用规则，不把占位符写进分流或远程 RULE-SET。
 function UnresolvedRulePolicy(value) {
-  return !Ppolicy && /^(?:\{\{\{[^{}]+\}\}\}|\$\{[^{}]+\})$/.test(value)
+  return !Ppolicy && /\{\{\{[^{}]+\}\}\}|\$\{[^{}]+\}/.test(value)
 }
 
 function NormalizeRulePolicy(policy) {
@@ -6078,7 +6394,10 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = fa
         var mieruKind = MieruLineKind(row)
         if (mieruKind) {
           node = LoonProfileEndpoint(MieruConvert(mieruKind, list0[i], source), source)
-          if (node) QXlist.push(Palpn ? ALPN_Handle(node, Palpn) : node)
+          if (node) {
+            if (!PRelay && source.tlsAdjustment) nodeOutputSources[QXlist.length] = source
+            QXlist.push(Palpn ? ALPN_Handle(node, Palpn) : node)
+          }
           continue
         }
         if (record || !row.includes(" url ") || NodeNameHasRewriteToken(row)) {
@@ -6174,9 +6493,8 @@ function Subs2QX(subs, Pudp, Ptfo, Pcert0, PTls13, sources = [], normalized = fa
                     if (Phost != "") candidate = HOST_Handle(candidate, Phost)
                     if (Pobfs != "") candidate = OBFS_Handle(candidate, Pobfs)
                     if (Psession != "") candidate = Session_Handle(candidate, Psession)
-                    if (Pcsha256 || Ppsha256) candidate = SHA256_Handle(candidate, Pcsha256, Ppsha256)
                     if (Palpn != "") candidate = ALPN_Handle(candidate, Palpn)
-                    candidate = TLS_Check(candidate)
+                    candidate = ApplyNodePins(candidate, source)
                     if (Pudp != 0) candidate = XUDP(candidate, Pudp)
                     if (Ptfo != 0) candidate = XTFO(candidate, Ptfo)
                     candidate = LoonProfileEndpoint(candidate, source)
@@ -6243,21 +6561,8 @@ function SIP2QuanX(content, sources = []) {
   if (!Array.isArray(servers)) NodeInvalid("无法读取 SIP008 的 servers 列表")
   nodeCounts.emptyList = servers.length == 0
   if (!Array.isArray(input) && Number.isSafeInteger(input.bytes_used) && input.bytes_used >= 0) {
-    if (!Object.keys(Finfo).length) {
-      Finfo = {bytes_used: input.bytes_used}
-      if (Number.isSafeInteger(input.expire_date) && input.expire_date > 0 && input.expire_date < 1e11) Finfo.expire_date = input.expire_date
-      var inputRemaining = input.bytes_remaining
-      if (Number.isSafeInteger(inputRemaining) && inputRemaining >= 0) Finfo.bytes_remaining = inputRemaining
-    }
-    if (Pinfo && !nodeFlow) {
-      var used = Finfo.bytes_used
-      var remaining = Finfo.bytes_remaining
-      nodeFlow = manualFlowSummary || FlowSummary(used + remaining, used, Finfo.expire_date)
-      if (!nodeFlow) {
-        nodeFlow = "流量" + noticeSeparator + "已用 " + (used / 1024 ** 3).toFixed(2) + " GB"
-        if (remaining === 0) nodeFlow += noticeSeparator + "剩余 0.00 GB"
-      }
-    }
+    payloadInfo = FlowInfo(input.bytes_used, input.bytes_remaining, undefined,
+      input.expire_date < 1e11 ? input.expire_date : undefined)
   }
   var records = FlowNodeRecords(content, "servers")
   var exact = records.length == servers.length
@@ -6733,6 +7038,28 @@ function VMessShareRecords(records) {
   return nodes
 }
 
+function NodeSubscriptionRow(row) {
+  row = row.trim()
+  return ExtendedNodeLine(row) || /^[a-z][\w+.-]*:\/\//i.test(row) ||
+    /^(?:shadowsocks|vmess|vless|trojan|anytls|http|socks5|wireguard|tuic)\s*=/i.test(row) ||
+    isSurge(row) || IsLoonNode(row) || IsTailscaleProxy(row)
+}
+
+// 重写可带分流。只在显式 relay 且有节点来源时沿用旧用法，模块仍按重写处理。
+function RewriteRelaySource(text) {
+  if (Pdst == "rewrite" || typeU == "module") return false
+  if (typeU == "nodes" || typeU == "list" || typeU == "clash") return true
+  // [Proxy] 与 [Rule] 并存的配置仍可作为节点来源，不把其中的网站规则当作中转规则。
+  var rows = text.split("\n")
+  if (rows.some(row => /^\s*hostname\s*=/i.test(row) ||
+      rewriteProfileSection.test(row) && !/^\s*\[(?:filter(?:_local)?|rule)\]/i.test(row) ||
+      /[ \t]-?url(?:-and-header)?[ \t]/i.test(row) && !NodeNameHasRewriteToken(row))) return false
+  if (/^[ \t]*["']?(?:proxy-providers|proxies|proxy-groups)["']?[ \t]*:/m.test(text) ||
+      /^\s*[\[{]/.test(text) && /"(?:outbounds|endpoints|servers|server_port|proxies|proxy-providers|add)"\s*:/.test(text)) return true
+  return rows.some(row => /^\s*https?:\/\//i.test(row) ? HttpProxyParts(row) : NodeSubscriptionRow(row)) ||
+    !!ExtendedClashSnippet(text) || !!NodeSubscriptionPayload(text)
+}
+
 function DecodeNodeSubscription(payload) {
   var content = SeparateTailscaleSection(Base64.decode(payload, true))
   var outbounds = ReadOutboundJSON(content)
@@ -6744,13 +7071,7 @@ function DecodeNodeSubscription(payload) {
   }
   var vmessRecords = ReadVMessShareJSON(content)
   if (vmessRecords) return vmessRecords
-  var rows = content.split("\n")
-  var hasNode = rows.some(row => {
-    row = row.trim()
-    return ExtendedNodeLine(row) || /^[a-z][\w+.-]*:\/\//i.test(row) ||
-      /^(?:shadowsocks|vmess|vless|trojan|anytls|http|socks5|wireguard|tuic)\s*=/i.test(row) ||
-      isSurge(row) || IsLoonNode(row) || IsTailscaleProxy(row)
-  })
+  var hasNode = content.split("\n").some(NodeSubscriptionRow)
   return hasNode || hasTailscale || ReadLoonProfile(content) ? content : ""
 }
 
@@ -6855,6 +7176,7 @@ function ClashRoutingRows(config, report) {
     if (TailRuleSet(rule, report)) { rows.push(null); continue }
     var fields = SplitRuleFields(rule)
     var provider = fields && Object.prototype.hasOwnProperty.call(providers, fields[1]) && providers[fields[1]]
+    if (fields) StripReferenceModifiers(fields)
     if (!fields || !fields[2] || !ValidPolicy(fields[2]) || UnresolvedRulePolicy(fields[2]) || fields.slice(3).some(key => !/^no[-_]resolve$/i.test(key))) {
       skip(rule, "RULE-SET 含无法保留的附加条件")
       continue
@@ -7222,7 +7544,7 @@ function LegacyNodeValue(value) {
     !/[,\x00-\x1f\x7f\u0085\u2028\u2029]/.test(value)
 }
 
-function HY2TLS(node, adjustments) {
+function ResolveNodeTLS(node, adjustments) {
   var verification = node.verification
   if (verification !== undefined && !/^(?:true|false)$/i.test(verification)) verification = NodeVerifyName(verification)
   else if (verification !== undefined) verification = verification.toLowerCase()
@@ -7234,8 +7556,11 @@ function HY2TLS(node, adjustments) {
   var keyOverride = Ppsha256 && NodePin(decodeURIComponent(Ppsha256))
   var hasPinOverride = certOverride || keyOverride
   var sourceDisabled = verification == "false"
+  if (node.standard && sourceDisabled && (certPin || keyPin) && !verifyOverride && !hasPinOverride) {
+    NodeInvalid("关闭证书验证会使 SHA-256 指纹失效")
+  }
   // Clash 指纹可以指向 CA 或服务端证书。QuanX 的证书指纹只匹配服务端证书。
-  if ((node.clashFingerprint || (!node.native && sourceDisabled && (certPin || keyPin))) &&
+  if ((node.clashFingerprint || (!node.standard && !node.native && sourceDisabled && (certPin || keyPin))) &&
       !hasPinOverride && verifyOverride != "false" && !verifyByName) {
     NodeInvalid(node.clashFingerprint ? "无法区分 Clash 指纹指定的是服务端还是 CA 证书" :
       "来源关闭证书校验且设置了指纹，请指定校验方式")
@@ -7305,7 +7630,7 @@ function HY2Serialize(node, adjustments) {
       NodeInvalid((gecko ? "Gecko" : "Salamander") + " 密钥缺失、少于 4 字节或无法安全表示")
     }
   }
-  var {verification, certPin, keyPin} = HY2TLS(node, adjustments)
+  var {verification, certPin, keyPin} = ResolveNodeTLS(node, adjustments)
   if (node.insecureConflict !== undefined) {
     var method = verification == "false" ? "关闭证书校验" : keyPin ? "核对公钥指纹" :
       certPin ? "核对证书指纹" : "使用常规证书校验"
@@ -7424,7 +7749,7 @@ function MieruQuanX(line) {
   return fields
 }
 
-function MieruSerialize(fields, preserveVerificationDefault) {
+function MieruSerialize(fields, preserveVerificationDefault, source) {
   var host = NodeHost(fields.host)
   var port = NodePort(fields.port)
   if (!NodeSafeValue(fields.username) || !NodeSafeValue(fields.password)) {
@@ -7451,17 +7776,12 @@ function MieruSerialize(fields, preserveVerificationDefault) {
   }
   if (realityKey && (certPin || keyPin)) NodeInvalid("REALITY 和 TLS 证书指纹不能同时设置")
   if (tls && !realityKey) {
-    var certOverride = Pcsha256 && NodePin(decodeURIComponent(Pcsha256))
-    var keyOverride = Ppsha256 && NodePin(decodeURIComponent(Ppsha256))
-    if ((certPin && certOverride && certPin != certOverride) ||
-        (keyPin && keyOverride && keyPin != keyOverride)) NodeInvalid("资源参数与来源指纹冲突")
-    certPin = certPin || certOverride
-    keyPin = keyPin || keyOverride
-    var override = TLSCertDomainValue(Pcert0)
-    if ((certPin || keyPin) && (verification == "false" || override == "false")) {
-      NodeInvalid("关闭证书验证会使 SHA-256 指纹失效")
-    }
-    verification = override || verification || (!preserveVerificationDefault || certPin || keyPin ? "true" : undefined)
+    var notes = []
+    var selected = ResolveNodeTLS({verification,certPin,keyPin,standard:true},notes)
+    certPin = selected.certPin
+    keyPin = selected.keyPin
+    verification = selected.verification || (!preserveVerificationDefault ? "true" : undefined)
+    if (notes.length && source) source.tlsAdjustment ??= {protocol:"mieru",reason:notes.join("。")}
   }
   var udp = NodeBool(fields["udp-relay"])
   var udpOverTcp = NodeBool(fields["udp-over-tcp"])
@@ -7492,7 +7812,7 @@ function MieruConvert(kind, input, source) {
   try {
     var fields = kind == "clash" ? MieruClash(input) :
       kind == "uri" ? MieruURI(input.trim()) : kind == "loon" ? MieruLoon(input.trim()) : MieruQuanX(input.trim())
-    return MieruSerialize(fields, kind == "quanx" && source.format == "QuanX")
+    return MieruSerialize(fields, kind == "quanx" && source.format == "QuanX", source)
   } catch (err) {
     return NodeSkip("mieru", err.nodeReason || "无法安全读取节点字段", !!err.nodeReason, source)
   }
@@ -7860,7 +8180,7 @@ function RuleNoticeLabel(row) {
 }
 
 function NotifyRuleResult(kind, rows, report, emptyList) {
-  var hostnameCount = 0
+  var hostnameCount = 0, remoteFinals = 0
   var kept = 0, disabled = kind == "重写" ? disabledWithoutOutput : 0
   var preview = []
   var nonEmptyRows = 0
@@ -7868,6 +8188,7 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
     var body = RuleNoteBody(rows[i]).trim()
     if (!body) continue
     nonEmptyRows++
+    if (kind == "分流" && remoteResource && /^final\s*,/i.test(body)) remoteFinals++
     if (Pcnt && preview.length < 10) {
       preview.push("输出第 " + (i + 1) + " 行" + noticeSeparator + RuleNoticeLabel(rows[i]))
     }
@@ -7905,7 +8226,8 @@ function NotifyRuleResult(kind, rows, report, emptyList) {
   if (!ShouldNotifyResult(hasResult, skipped, critical, showPreview || (Pcnt && filteredOut))) return
 
   var skipInTitle = hasOutput && skipped > 0
-  var counts = [(disabled ? "启用 " : "保留 ") + kept + " 条"]
+  var counts = [(remoteFinals ? "输出 " : disabled ? "启用 " : "保留 ") + kept + " 条"]
+  if (remoteFinals) counts.push("远程忽略兜底 " + remoteFinals + " 条")
   if (disabled) counts.push("禁用 " + disabled + " 条")
   var removed = Math.max(0, report.filtered - (report.disabledFallback?.length || 0))
   if (removed) counts.push("筛除 " + removed + " 条")
@@ -8252,11 +8574,16 @@ function Sort_KWD(entries, ascending, descending) {
 }
 
 // 只编译一次重命名操作，仍按参数顺序逐项应用。
+function RenamePart(part) {
+  // 先分隔 + 和 @，然后只解码一次。%2524 仍保留字面的 %24。
+  return decodeURIComponent(part).replace(/\\?\$(type|emoji|tag|index)/g, (token, name) =>
+    token[0] === "\\" ? token.slice(1) : "node_" + (name === "type" ? "type_para" : name === "emoji" ? "emoji_flag" : name) + "_prefix")
+}
 function CompileRename(parameters) {
   var operations = parameters.map(parameter => {
     var [from, to] = parameter.split("@")
-    if (from) from = decodeURIComponent(from)
-    if (to) to = decodeURIComponent(to)
+    if (from) from = RenamePart(from)
+    if (to) to = RenamePart(to)
     if (from && to) {
       var pattern = new RegExp(escapeRegExp(from), "gm")
       return name => name.replace(pattern, to)
@@ -8918,9 +9245,6 @@ function LoonTLSFields(options, tls, server, sni, fields) {
   var verification = LoonVerification(options)
   if (certPin || keyPin) {
     if (!(version >= 646)) NodeInvalid("SHA-256 指纹需要 Quantumult X build 646+")
-    if (verification == "false" || TLSCertDomainValue(Pcert0) == "false") {
-      NodeInvalid("关闭证书验证会使 SHA-256 指纹失效")
-    }
     if (certPin) fields.push("tls-cert-sha256=" + certPin)
     if (keyPin) fields.push("tls-pubkey-sha256=" + keyPin)
   }
